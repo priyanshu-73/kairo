@@ -1,0 +1,156 @@
+//! # kairo-input
+//!
+//! Kairo's **hands**, and its **ears for your hands**.
+//!
+//! - [`default_sink`] returns a [`kairo_core::ports::InputSink`] that moves the mouse and types.
+//! - [`HumanWatcher`] tells Kairo when *you* touch the mouse or keyboard, so it
+//!   can stop right away. [`start_watching`] plugs in the platform hook.
+//!
+//! | Platform | Sending input | Watching for human input |
+//! |---|---|---|
+//! | Windows | `enigo` (SendInput) | low-level hooks, skipping events flagged *injected* |
+//! | X11 | `enigo` (XTest) | XInput2 raw events, skipping the XTEST devices |
+//! | Wayland | RemoteDesktop portal (`kairo-portal`) | not available to apps (kill switch only) |
+
+pub mod keys;
+
+#[cfg(any(windows, target_os = "linux"))]
+mod enigo_sink;
+#[cfg(any(windows, target_os = "linux"))]
+pub use enigo_sink::EnigoSink;
+
+#[cfg(all(target_os = "linux", feature = "wayland"))]
+mod portal_sink;
+#[cfg(all(target_os = "linux", feature = "wayland"))]
+pub use portal_sink::PortalSink;
+
+mod watch;
+
+use std::time::Duration;
+
+use kairo_core::platform::DisplayServer;
+use kairo_core::ports::{HumanInputEvent, HumanInputWatcher, InputSink};
+use kairo_core::{Error, Result};
+use tokio::sync::broadcast;
+
+/// How Kairo moves the pointer.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct InputOptions {
+    /// Time a pointer move takes, so you can follow it. Zero = jump.
+    pub move_duration: Duration,
+}
+
+impl Default for InputOptions {
+    fn default() -> Self {
+        Self {
+            move_duration: Duration::from_millis(110),
+        }
+    }
+}
+
+/// Pick the input backend for this machine, with default options.
+pub fn default_sink() -> Result<Box<dyn InputSink>> {
+    sink_with(InputOptions::default())
+}
+
+/// Pick the input backend for this machine.
+pub fn sink_with(opts: InputOptions) -> Result<Box<dyn InputSink>> {
+    match DisplayServer::detect() {
+        #[cfg(any(windows, target_os = "linux"))]
+        DisplayServer::Windows | DisplayServer::X11 => Ok(Box::new(EnigoSink::start(opts)?)),
+        #[cfg(all(target_os = "linux", feature = "wayland"))]
+        DisplayServer::Wayland => Ok(Box::new(PortalSink::new(opts))),
+        DisplayServer::Headless => Err(Error::Unsupported(
+            "no graphical session found (are you on SSH?)".into(),
+        )),
+        #[allow(unreachable_patterns)]
+        other => Err(Error::Unsupported(format!(
+            "input on {other:?} (this build has no backend for it)"
+        ))),
+    }
+}
+
+/// Call once at startup. On Windows this makes coordinates physical pixels
+/// (per-monitor DPI awareness). Elsewhere it does nothing.
+pub fn init_platform() {
+    #[cfg(windows)]
+    watch::windows::init_dpi_awareness();
+}
+
+/// Start the platform hook that feeds `watcher`. Returns `Ok(false)` where
+/// the platform doesn't allow it (Wayland): Kairo then relies on the kill switch.
+pub fn start_watching(watcher: &HumanWatcher) -> Result<bool> {
+    match DisplayServer::detect() {
+        #[cfg(target_os = "linux")]
+        DisplayServer::X11 => watch::x11::spawn(watcher.clone()).map(|()| true),
+        #[cfg(windows)]
+        DisplayServer::Windows => watch::windows::spawn(watcher.clone()).map(|()| true),
+        _ => Ok(false),
+    }
+}
+
+/// Broadcasts [`HumanInputEvent`]s. Platform hooks call [`HumanWatcher::notify`];
+/// the agent loop calls `subscribe()`.
+#[derive(Debug, Clone)]
+pub struct HumanWatcher {
+    tx: broadcast::Sender<HumanInputEvent>,
+}
+
+impl Default for HumanWatcher {
+    fn default() -> Self {
+        let (tx, _) = broadcast::channel(64);
+        Self { tx }
+    }
+}
+
+impl HumanWatcher {
+    /// Report that the human did something. Ignored if nobody is listening.
+    pub fn notify(&self, e: HumanInputEvent) {
+        let _ = self.tx.send(e);
+    }
+}
+
+impl HumanInputWatcher for HumanWatcher {
+    fn subscribe(&self) -> broadcast::Receiver<HumanInputEvent> {
+        self.tx.subscribe()
+    }
+}
+
+/// Points along a straight line from `from` to `to`, eased so the motion
+/// starts and ends gently. Always ends exactly at `to`.
+pub fn glide(from: (i32, i32), to: (i32, i32), steps: u32) -> Vec<(i32, i32)> {
+    let steps = steps.max(1);
+    (1..=steps)
+        .map(|i| {
+            let t = i as f64 / steps as f64;
+            let e = t * t * (3.0 - 2.0 * t); // smoothstep
+            (
+                from.0 + ((to.0 - from.0) as f64 * e).round() as i32,
+                from.1 + ((to.1 - from.1) as f64 * e).round() as i32,
+            )
+        })
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn subscribers_hear_human_input() {
+        let w = HumanWatcher::default();
+        let mut rx = w.subscribe();
+        w.notify(HumanInputEvent::Mouse);
+        assert_eq!(rx.try_recv().unwrap(), HumanInputEvent::Mouse);
+    }
+
+    #[test]
+    fn glide_ends_on_target_and_moves_monotonically() {
+        let path = glide((0, 0), (100, -50), 8);
+        assert_eq!(path.len(), 8);
+        assert_eq!(*path.last().unwrap(), (100, -50));
+        assert!(path
+            .windows(2)
+            .all(|w| w[1].0 >= w[0].0 && w[1].1 <= w[0].1));
+    }
+}

@@ -1,0 +1,19 @@
+[package]
+name = "kairo-gateway"
+description = "Kairo Cloud gateway (milestone M7)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "LicenseRef-Kairo-Enterprise"
+repository.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+kairo-telemetry.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing.workspace = true
+
+[lints]
+workspace = true

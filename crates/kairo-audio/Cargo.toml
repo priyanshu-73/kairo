@@ -1,0 +1,15 @@
+[package]
+name = "kairo-audio"
+description = "Microphone in, speech detection, optional local speech-to-text, and speaker out"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+
+# M4: cpal (mic/speaker), ort + silero-vad (speech detection), whisper-rs (local speech-to-text, optional feature)
+
+[lints]
+workspace = true

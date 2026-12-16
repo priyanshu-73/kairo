@@ -1,0 +1,23 @@
+[package]
+name = "kairo-probe"
+description = "Developer CLI to test capture, input and accessibility on a real machine"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+clap.workspace = true
+kairo-a11y.workspace = true
+kairo-apps.workspace = true
+kairo-capture.workspace = true
+kairo-core.workspace = true
+kairo-input.workspace = true
+kairo-telemetry.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "time"] }
+
+[lints]
+workspace = true

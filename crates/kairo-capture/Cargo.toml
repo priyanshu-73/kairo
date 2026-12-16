@@ -1,0 +1,30 @@
+[package]
+name = "kairo-capture"
+description = "Kairo's eyes: screen capture for X11, Wayland (portals + PipeWire) and Windows"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["wayland"]
+# Wayland support through xdg-desktop-portal + PipeWire (needs libpipewire at build time).
+wayland = ["dep:kairo-portal"]
+
+[dependencies]
+async-trait.workspace = true
+image = { version = "0.25", default-features = false, features = ["png"] }
+kairo-core.workspace = true
+tokio = { workspace = true, features = ["rt", "time"] }
+
+[target.'cfg(windows)'.dependencies]
+xcap.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+kairo-portal = { workspace = true, optional = true }
+tracing.workspace = true
+x11rb.workspace = true
+
+[lints]
+workspace = true

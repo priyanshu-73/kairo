@@ -1,0 +1,31 @@
+[package]
+name = "kairo-a11y"
+description = "Reads button and field labels from the accessibility tree (AT-SPI on Linux, UI Automation on Windows)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+kairo-core.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tokio = { workspace = true, features = ["macros", "rt"] }
+
+# Linux: AT-SPI over D-Bus (zbus 6, the same one ashpd uses) and the X11
+# window title. Windows: UI Automation and the window title.
+[target.'cfg(target_os = "linux")'.dependencies]
+serde.workspace = true
+x11rb.workspace = true
+zbus = { version = "6", default-features = false, features = ["default-rt"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_System_Com", "Win32_UI_Accessibility", "Win32_UI_WindowsAndMessaging"] }
+
+[lints]
+workspace = true

@@ -1,0 +1,35 @@
+[package]
+name = "kairo-billing"
+description = "Kairo Cloud billing with Razorpay: plans, subscriptions, top-ups, webhooks and the credit ledger"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "LicenseRef-Kairo-Enterprise"
+repository.workspace = true
+publish = false
+
+[lib]
+path = "src/lib.rs"
+
+[[bin]]
+name = "kairo-billing"
+path = "src/main.rs"
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+hex.workspace = true
+hmac.workspace = true
+kairo-telemetry.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+sha2.workspace = true
+subtle.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing.workspace = true
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

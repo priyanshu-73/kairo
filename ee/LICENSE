@@ -1,0 +1,55 @@
+Kairo Enterprise License (KEL) — version 1.0
+SPDX: LicenseRef-Kairo-Enterprise
+
+NOTE TO MAINTAINERS: This is a starting draft modelled on common open-core
+"enterprise edition" licenses. Have a lawyer review it before the first
+commercial release.
+
+Copyright (c) 2026 the Kairo authors.
+
+This license applies to all files in the following directories of this
+repository, and to any file that carries the SPDX identifier
+"LicenseRef-Kairo-Enterprise" (together, the "Enterprise Software"):
+
+    ee/
+    services/
+    apps/web/src/app/(dashboard)/
+
+Everything else in this repository is licensed under the Apache License 2.0
+(see /LICENSE).
+
+1. Permitted use without a subscription.
+   You may copy, modify and run the Enterprise Software for development,
+   testing, evaluation, security research and contributing back to this
+   project.
+
+2. Production use requires a subscription.
+   Running the Enterprise Software in production, or offering it to third
+   parties as a hosted or managed service, requires a valid Kairo Cloud or
+   Kairo Enterprise subscription for the correct number of users or seats,
+   obtained from the Licensor.
+
+3. Modifications.
+   You may modify the Enterprise Software. All modifications remain subject
+   to this license, and you may only use them in production under a valid
+   subscription. You agree that the Licensor and its licensees may use any
+   modifications you contribute back under the project's Contributor License
+   Agreement.
+
+4. No circumvention.
+   You may not remove, disable or work around license keys, entitlement
+   checks or usage metering in the Enterprise Software, and you may not
+   remove or change any licensing, copyright or other notices.
+
+5. Third-party components.
+   Third-party components are licensed under their own licenses, not this
+   one.
+
+6. No warranty.
+   THE ENTERPRISE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY
+   KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+   MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN
+   NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM,
+   DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR
+   OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION WITH THE ENTERPRISE
+   SOFTWARE OR THE USE OR OTHER DEALINGS IN THE ENTERPRISE SOFTWARE.

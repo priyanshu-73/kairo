@@ -1,0 +1,36 @@
+[package]
+name = "kairo-input"
+description = "Kairo's hands: mouse/keyboard input for X11, Wayland (RemoteDesktop portal) and Windows, plus the human-input watcher"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+default = ["wayland"]
+# Wayland input through the xdg-desktop-portal RemoteDesktop session.
+wayland = ["dep:kairo-portal"]
+
+[dependencies]
+async-trait.workspace = true
+kairo-core.workspace = true
+tokio = { workspace = true, features = ["sync", "time"] }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+enigo.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+kairo-portal = { workspace = true, optional = true }
+tracing.workspace = true
+x11rb.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = [
+    "Win32_Foundation",
+    "Win32_UI_WindowsAndMessaging",
+    "Win32_UI_HiDpi",
+] }
+
+[lints]
+workspace = true

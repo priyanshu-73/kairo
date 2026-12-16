@@ -1,0 +1,15 @@
+[package]
+name = "kairo-keys"
+description = "Stores API keys in the operating system's keyring, never in plain files"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+keyring.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,6 @@
+# Default reviewers. Replace @kairo-dev/maintainers with your GitHub team.
+*                       @kairo-dev/maintainers
+/crates/kairo-safety/   @kairo-dev/security
+/crates/kairo-keys/     @kairo-dev/security
+/services/billing/      @kairo-dev/billing
+/ee/                    @kairo-dev/maintainers

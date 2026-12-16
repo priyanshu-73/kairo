@@ -1,0 +1,112 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://kairo.dev/schemas/action.schema.json",
+  "title": "Kairo step",
+  "description": "One step of a model turn: an Action (touches apps) or an Overlay item (draws/says). Mirrors crates/kairo-core/src/action.rs. Points are physical virtual-desktop pixels.",
+  "oneOf": [{ "$ref": "#/$defs/action" }, { "$ref": "#/$defs/overlay" }],
+  "$defs": {
+    "point": {
+      "type": "object",
+      "required": ["x", "y"],
+      "properties": { "x": { "type": "integer" }, "y": { "type": "integer" } },
+      "additionalProperties": false
+    },
+    "rect": {
+      "type": "object",
+      "required": ["x", "y", "width", "height"],
+      "properties": {
+        "x": { "type": "integer" },
+        "y": { "type": "integer" },
+        "width": { "type": "integer", "minimum": 0 },
+        "height": { "type": "integer", "minimum": 0 }
+      },
+      "additionalProperties": false
+    },
+    "action": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "to"],
+          "properties": { "type": { "const": "move" }, "to": { "$ref": "#/$defs/point" } }
+        },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "click" },
+            "at": { "$ref": "#/$defs/point" },
+            "button": { "enum": ["left", "right", "middle"], "default": "left" },
+            "count": { "type": "integer", "minimum": 1, "maximum": 3, "default": 1 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "from", "to"],
+          "properties": {
+            "type": { "const": "drag" },
+            "from": { "$ref": "#/$defs/point" },
+            "to": { "$ref": "#/$defs/point" }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": {
+            "type": { "const": "scroll" },
+            "at": { "$ref": "#/$defs/point" },
+            "dx": { "type": "integer", "default": 0 },
+            "dy": { "type": "integer", "default": 0 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "text"],
+          "properties": { "type": { "const": "type" }, "text": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "required": ["type", "combo"],
+          "properties": {
+            "type": { "const": "key" },
+            "combo": { "type": "string", "examples": ["ctrl+s", "enter", "shift+super+t"] }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "ms"],
+          "properties": { "type": { "const": "wait" }, "ms": { "type": "integer", "minimum": 0 } }
+        },
+        {
+          "type": "object",
+          "required": ["type", "id"],
+          "properties": { "type": { "const": "click_element" }, "id": { "type": "string" } }
+        }
+      ]
+    },
+    "overlay": {
+      "oneOf": [
+        {
+          "type": "object",
+          "required": ["type", "shape", "rect"],
+          "properties": {
+            "type": { "const": "annotate" },
+            "shape": { "enum": ["circle", "rect", "arrow", "text"] },
+            "rect": { "$ref": "#/$defs/rect" },
+            "label": { "type": "string" },
+            "ttl_ms": { "type": "integer", "minimum": 0, "default": 4000 }
+          }
+        },
+        {
+          "type": "object",
+          "required": ["type", "text"],
+          "properties": { "type": { "const": "say" }, "text": { "type": "string" } }
+        },
+        {
+          "type": "object",
+          "required": ["type"],
+          "properties": { "type": { "const": "clear" } }
+        }
+      ]
+    }
+  }
+}

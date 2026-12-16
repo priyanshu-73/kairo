@@ -1,0 +1,15 @@
+[package]
+name = "kairo-telemetry"
+description = "Logging setup and opt-in, anonymous usage metrics (off by default)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+tracing.workspace = true
+tracing-subscriber.workspace = true
+
+[lints]
+workspace = true

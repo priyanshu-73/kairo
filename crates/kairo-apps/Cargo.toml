@@ -1,0 +1,16 @@
+[package]
+name = "kairo-apps"
+description = "Finds installed apps and opens them by name (Linux .desktop files, Windows Start Menu)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+kairo-core.workspace = true
+tokio = { workspace = true, features = ["rt"] }
+
+[lints]
+workspace = true

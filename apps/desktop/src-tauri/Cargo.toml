@@ -1,0 +1,43 @@
+[package]
+name = "kairo-desktop"
+description = "The Kairo desktop app (Tauri shell): tray, hotkeys, command bar, overlay, settings"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+publish = false
+
+[lib]
+name = "kairo_desktop_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+async-trait.workspace = true
+kairo-a11y.workspace = true
+kairo-apps.workspace = true
+kairo-capture.workspace = true
+kairo-core.workspace = true
+kairo-input.workspace = true
+kairo-keys.workspace = true
+kairo-providers.workspace = true
+kairo-safety.workspace = true
+kairo-telemetry.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+tauri-plugin-single-instance = "2"
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync", "time", "rt"] }
+tracing.workspace = true
+
+# Linux only: lets the badge window shrink below GTK's 200×200 default (see windows/badge.rs).
+[target.'cfg(target_os = "linux")'.dependencies]
+gtk = "0.19"
+
+[lints]
+workspace = true

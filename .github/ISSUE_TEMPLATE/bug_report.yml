@@ -1,0 +1,26 @@
+name: Bug report
+description: Something doesn't work as expected
+labels: [bug]
+body:
+  - type: textarea
+    attributes:
+      label: What happened?
+      description: What did you ask Kairo to do, what did it do, and what did you expect?
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: Operating system and desktop
+      placeholder: "Ubuntu 24.04 GNOME (Wayland) / Windows 11"
+    validations: { required: true }
+  - type: input
+    attributes:
+      label: Output of `kairo-probe env`
+  - type: dropdown
+    attributes:
+      label: Provider
+      options: [Anthropic, OpenAI, Local / OpenAI-compatible, Kairo Cloud]
+  - type: textarea
+    attributes:
+      label: Logs
+      description: Run with RUST_LOG=debug. Logs never contain keys or screen content, but please double-check before pasting.
+      render: text

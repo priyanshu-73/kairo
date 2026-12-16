@@ -1,0 +1,75 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/*",
+    "services/*",
+    "apps/desktop/src-tauri",
+]
+# `cargo build` / `cargo test` at the root skip the desktop app, which needs
+# WebKitGTK on Linux. Build it with `just desktop` or `cargo build -p kairo-desktop`.
+default-members = ["crates/*", "services/*"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+rust-version = "1.85"
+repository = "https://github.com/kairo-dev/kairo"
+license = "Apache-2.0"
+
+[workspace.dependencies]
+# --- internal crates ---
+kairo-core = { path = "crates/kairo-core" }
+kairo-capture = { path = "crates/kairo-capture" }
+kairo-input = { path = "crates/kairo-input" }
+kairo-a11y = { path = "crates/kairo-a11y" }
+kairo-providers = { path = "crates/kairo-providers" }
+kairo-safety = { path = "crates/kairo-safety" }
+kairo-keys = { path = "crates/kairo-keys" }
+kairo-telemetry = { path = "crates/kairo-telemetry" }
+kairo-portal = { path = "crates/kairo-portal" }
+kairo-apps = { path = "crates/kairo-apps" }
+
+# --- shared third-party ---
+anyhow = "1"
+async-trait = "0.1"
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+ed25519-dalek = "2"
+hex = "0.4"
+hmac = "0.12"
+keyring = { version = "3", features = ["apple-native", "windows-native", "sync-secret-service", "crypto-rust"] }
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls", "stream"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+subtle = "2"
+thiserror = "2"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "sync", "time"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt", "json"] }
+axum = "0.8"
+
+# --- platform layer (M1) ---
+xcap = "0.10"
+enigo = "0.6"
+ashpd = { version = "0.14", default-features = false, features = ["async-io", "remote_desktop", "screencast"] }
+pipewire = "0.10"
+x11rb = { version = "0.14", features = ["xinput", "randr", "composite"] }
+windows = "0.62"
+
+[workspace.lints.rust]
+unsafe_code = "deny"
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+
+# Dependencies are optimized even in dev builds: image resizing / PNG encoding
+# is ~20x slower unoptimized, which would distort "how fast is Kairo" testing.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+strip = true

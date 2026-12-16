@@ -1,0 +1,22 @@
+[package]
+name = "kairo-entitlements"
+description = "Checks the signed 'what did you pay for' token from Kairo Cloud"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[features]
+# Lets services/api create tokens. The desktop app only verifies.
+issuer = []
+
+[dependencies]
+base64.workspace = true
+ed25519-dalek.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+
+[lints]
+workspace = true

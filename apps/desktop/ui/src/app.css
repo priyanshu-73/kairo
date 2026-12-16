@@ -1,0 +1,75 @@
+/* Shared design tokens for all Kairo windows. */
+:root {
+  --bg: #0f0d0e;
+  --bg-raised: #1a1718;
+  --border: #2e2a2b;
+  --text: #f5f6fa;
+  --text-dim: #9aa0b4;
+  --accent: #ff6363;
+  --accent-soft: rgb(255 99 99 / 0.18);
+  --danger: #ffb547;
+  --ok: #3ddc97;
+  --radius: 14px;
+  --font: Inter, 'Segoe UI', Ubuntu, Cantarell, system-ui, sans-serif;
+  color-scheme: dark;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  margin: 0;
+  font-family: var(--font);
+  color: var(--text);
+}
+
+body.settings {
+  background: var(--bg);
+}
+
+/* Badge and overlay windows are transparent; only their content is painted. */
+body.badge,
+body.overlay {
+  background: transparent;
+  overflow: hidden;
+}
+
+button {
+  font: inherit;
+  color: inherit;
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 14px;
+  cursor: pointer;
+}
+button.primary {
+  background: var(--accent);
+  border-color: var(--accent);
+}
+button.danger {
+  border-color: var(--danger);
+  color: var(--danger);
+}
+button:disabled {
+  opacity: 0.5;
+  cursor: default;
+}
+
+input,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--bg-raised);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 12px;
+  width: 100%;
+}
+input:focus,
+select:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 1px;
+}

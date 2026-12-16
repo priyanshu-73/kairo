@@ -1,0 +1,25 @@
+[package]
+name = "kairo-api"
+description = "Kairo Cloud API: accounts, organizations, entitlements, sync and policy"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license = "LicenseRef-Kairo-Enterprise"
+repository.workspace = true
+publish = false
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+kairo-telemetry.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tokio = { workspace = true, features = ["macros", "rt-multi-thread", "net", "signal"] }
+tracing.workspace = true
+# M7: kairo-entitlements (issuer), sqlx (postgres, migrations), redis, tower-http (cors, trace), utoipa (OpenAPI)
+
+[dev-dependencies]
+tower = { version = "0.5", features = ["util"] }
+
+[lints]
+workspace = true

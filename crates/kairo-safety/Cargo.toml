@@ -1,0 +1,18 @@
+[package]
+name = "kairo-safety"
+description = "Checks every action before Kairo does it: allow, ask the user, or block"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+kairo-core.workspace = true
+serde.workspace = true
+
+[dev-dependencies]
+serde_json.workspace = true
+
+[lints]
+workspace = true
