@@ -1,6 +1,6 @@
-# Default reviewers. Replace @kairo-dev/maintainers with your GitHub team.
-*                       @kairo-dev/maintainers
-/crates/kairo-safety/   @kairo-dev/security
-/crates/kairo-keys/     @kairo-dev/security
-/services/billing/      @kairo-dev/billing
-/ee/                    @kairo-dev/maintainers
+# Default reviewers. Swap in GitHub teams here if the project moves to an organization.
+*                       @priyanshu-73
+/crates/kairo-safety/   @priyanshu-73
+/crates/kairo-keys/     @priyanshu-73
+/services/billing/      @priyanshu-73
+/ee/                    @priyanshu-73

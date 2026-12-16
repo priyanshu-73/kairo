@@ -5,7 +5,7 @@ Kairo can see your screen and control your mouse and keyboard, so we treat secur
 ## Reporting a vulnerability
 
 **Please don't open a public issue.** Use GitHub's private
-["Report a vulnerability"](../../security/advisories/new) button on this repository.
+["Report a vulnerability"](https://github.com/priyanshu-73/kairo/security/advisories/new) button on this repository.
 We reply within 72 hours and aim to ship a fix within 14 days for critical issues.
 
 Please include:

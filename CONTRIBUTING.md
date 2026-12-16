@@ -5,12 +5,13 @@ Thank you for helping! This page explains how to make a change and get it merged
 ## 1. Before you start
 
 - For bugs or small fixes, just open a pull request (PR).
-- For big changes, such as a new provider, a new platform or a change to the safety engine, open an issue or discussion first. That way nobody wastes work.
+- For big changes, such as a new provider, a new platform or a change to the safety engine, open an [issue](https://github.com/priyanshu-73/kairo/issues) or [discussion](https://github.com/priyanshu-73/kairo/discussions) first. That way nobody wastes work.
 - The first time you open a PR, a bot asks you to sign the **Contributor License Agreement (CLA)**. It says you're allowed to give us the code, and that we can keep shipping it under our licenses, including the commercial ones. You sign once by clicking a link.
 
 ## 2. Set up your machine
 
 ```bash
+git clone https://github.com/priyanshu-73/kairo.git && cd kairo
 ./scripts/bootstrap.sh   # tells you what is missing
 just check               # format + lint + test + docs check
 ```

@@ -6,6 +6,8 @@
 
 An open-source AI that sees your screen and uses your mouse and keyboard for you, on **Linux** and **Windows**. Bring your own API key.
 
+[GitHub](https://github.com/priyanshu-73/kairo) · [Issues](https://github.com/priyanshu-73/kairo/issues) · [Releases](https://github.com/priyanshu-73/kairo/releases)
+
 </div>
 
 ---
@@ -43,6 +45,9 @@ flowchart LR
 ## Quick start (developers)
 
 ```bash
+# 0. Get the code
+git clone https://github.com/priyanshu-73/kairo.git && cd kairo
+
 # 1. Prerequisites: Rust (rustup), Node 20+, pnpm, and on Linux the WebKitGTK/PipeWire dev packages
 ./scripts/bootstrap.sh        # checks your machine and tells you what's missing
 

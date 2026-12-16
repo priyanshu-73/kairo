@@ -1,6 +1,14 @@
 {
   "name": "kairo",
   "private": true,
+  "homepage": "https://github.com/priyanshu-73/kairo#readme",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/priyanshu-73/kairo.git"
+  },
+  "bugs": {
+    "url": "https://github.com/priyanshu-73/kairo/issues"
+  },
   "packageManager": "pnpm@10.31.0",
   "engines": {
     "node": ">=20"
