@@ -13,7 +13,7 @@ default-members = ["crates/*", "services/*"]
 version = "0.1.0"
 edition = "2021"
 rust-version = "1.85"
-repository = "https://github.com/kairo-dev/kairo"
+repository = "https://github.com/priyanshu-73/kairo"
 license = "Apache-2.0"
 
 [workspace.dependencies]
