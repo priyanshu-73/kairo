@@ -13,7 +13,7 @@ follow along or come back later.
 
 | System | File | How |
 |---|---|---|
-| Ubuntu / Debian | `Kairo_<version>_amd64.deb` | `sudo dpkg -i Kairo_*.deb` |
+| Ubuntu 24.04+ / Debian 13 | `Kairo_<version>_amd64.deb` | `sudo dpkg -i Kairo_*.deb` |
 | Fedora / openSUSE | `Kairo-<version>.x86_64.rpm` | `sudo rpm -i Kairo-*.rpm` |
 | Any Linux | `Kairo_<version>_amd64.AppImage` | `chmod +x Kairo_*.AppImage` and run it |
 | Windows | `Kairo_<version>_x64-setup.exe` or `.msi` | Double-click it |

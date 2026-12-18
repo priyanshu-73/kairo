@@ -8,6 +8,8 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 First public release. Notes for users: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
 
+- Release builds for Linux now run on Ubuntu 24.04: the PipeWire library needs libpipewire 0.3.65+, which Ubuntu 22.04 doesn't have. Linux packages need Ubuntu 24.04+, Debian 13+ or Fedora 40+.
+
 - Setup: a **How to set up** guide for the chosen AI, with a button that opens its key page (only known key pages can be opened).
 - Setup: **NVIDIA** is a built-in platform (`https://integrate.api.nvidia.com/v1`, key from build.nvidia.com/settings/api-keys) with the tested model `qwen/qwen4-35b-a3b` filled in and offered as "Recommended".
 - Setup: the **Local (Ollama)** and **Local / OpenAI-compatible** cards are back on the first screen, and the server address is shown for every OpenAI-compatible platform.

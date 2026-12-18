@@ -13,7 +13,10 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - os: ubuntu-22.04 # oldest supported glibc for AppImage/.deb
+          # 24.04, not 22.04: the PipeWire crate (Wayland screen capture) needs
+          # libpipewire 0.3.65 or newer, and 22.04 ships 0.3.48. So the Linux
+          # packages need Ubuntu 24.04+, Debian 13+, Fedora 40+ (glibc 2.39).
+          - os: ubuntu-24.04
           - os: windows-latest
     runs-on: ${{ matrix.os }}
     steps:
