@@ -140,6 +140,7 @@ pub fn run() {
             commands::windows::badge_drag_start,
             commands::windows::badge_drag_move,
             commands::windows::open_settings,
+            commands::windows::open_key_page,
             commands::onboarding::onboarding_info,
             commands::onboarding::set_onboarding_step,
             commands::onboarding::accept_consent,

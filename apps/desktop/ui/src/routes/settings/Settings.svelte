@@ -8,7 +8,7 @@
   import LocalSpeech from '../../lib/components/LocalSpeech.svelte';
   import ModelPicker from '../../lib/components/ModelPicker.svelte';
   import CloudSpeech from '../../lib/components/CloudSpeech.svelte';
-  import { PLATFORMS, profileFor } from '../../lib/catalog';
+  import { PLATFORMS, platformOf, profileFor } from '../../lib/catalog';
   import {
     api,
     errorText,
@@ -25,6 +25,7 @@
   let testing = $state(false);
 
   const selected = $derived(settings?.profiles.find((p) => p.id === selectedId) ?? null);
+  const selectedPlatform = $derived(selected ? platformOf(selected) : null);
 
   // Save automatically shortly after any change, so nothing picked here is ever lost.
   let loaded = false;
@@ -220,6 +221,15 @@
               <button onclick={saveKey} disabled={!keyDraft.trim()}>Save key</button>
             </span>
           </label>
+          {#if selectedPlatform?.keyUrl}
+            <p class="hint">
+              Get a key:
+              <button type="button" class="link" onclick={() => selectedPlatform?.keyUrl && api.openKeyPage(selectedPlatform.keyUrl).catch(() => {})}>
+                {selectedPlatform.keyUrl.replace('https://', '')}
+              </button>
+              {#if selectedPlatform.model}· Recommended model: <b>{selectedPlatform.model}</b>{/if}
+            </p>
+          {/if}
 
           {#if selected.kind === 'open_ai_compatible'}
             <label>
@@ -579,5 +589,17 @@
   }
   .model-field .row {
     align-items: flex-start;
+  }
+  .hint {
+    margin: 0;
+    font-size: var(--fs-sm);
+    color: var(--text-dim);
+  }
+  .link {
+    background: none;
+    border: none;
+    min-height: 0;
+    padding: 0 var(--sp-1);
+    color: var(--accent);
   }
 </style>
