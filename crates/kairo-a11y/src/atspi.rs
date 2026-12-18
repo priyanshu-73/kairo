@@ -24,6 +24,18 @@ const REGISTRY: &str = "org.a11y.atspi.Registry";
 const ROOT: &str = "/org/a11y/atspi/accessible/root";
 const ACCESSIBLE: &str = "org.a11y.atspi.Accessible";
 const COMPONENT: &str = "org.a11y.atspi.Component";
+const ACTION: &str = "org.a11y.atspi.Action";
+/// Action names that mean "press it", best first.
+const PRESS: &[&str] = &[
+    "click",
+    "press",
+    "activate",
+    "jump",
+    "open",
+    "toggle",
+    "select",
+    "expand or contract",
+];
 const PROPERTIES: &str = "org.freedesktop.DBus.Properties";
 /// `ATSPI_COORD_TYPE_SCREEN`.
 const COORD_SCREEN: u32 = 0;
@@ -147,5 +159,39 @@ impl Source for Dbus {
             .await
             .ok()
             .map(|(x, y, w, h)| [x, y, w, h])
+    }
+
+    async fn activate(&self, o: &ObjRef) -> Result<(), String> {
+        let count: i32 = self
+            .call::<_, OwnedVariant>(o, PROPERTIES, "Get", &(ACTION, "NActions"))
+            .await
+            .ok()
+            .and_then(|v| i32::try_from(v).ok())
+            .unwrap_or(0);
+        if count > 0 {
+            let mut names = Vec::new();
+            for i in 0..count.min(16) {
+                let n: String = self
+                    .call(o, ACTION, "GetName", &(i,))
+                    .await
+                    .unwrap_or_default();
+                names.push(n.to_ascii_lowercase());
+            }
+            let pick = PRESS
+                .iter()
+                .find_map(|want| names.iter().position(|n| n == want))
+                .unwrap_or(0) as i32;
+            let ok: bool = self.call(o, ACTION, "DoAction", &(pick,)).await?;
+            if ok {
+                return Ok(());
+            }
+        }
+        // No action (a text field): give it the keyboard focus instead.
+        let focused: bool = self.call(o, COMPONENT, "GrabFocus", &()).await?;
+        if focused {
+            Ok(())
+        } else {
+            Err("the app refused to press it".into())
+        }
     }
 }

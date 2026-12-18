@@ -41,6 +41,8 @@ flowchart LR
 |---|---|
 | `src/lib.rs` | `App`, `installed()`, `launch()`, and `SystemLauncher`, the agent's `AppLauncher` port. |
 | `src/resolve.rs` | Name matching: exact → common-name table (notepad, word, browser…) → generic name → prefix/contains → keywords. |
+| `src/lib.rs` (default browser) | `default_browser` finds the browser you chose as default (`xdg-settings get default-web-browser`), so "the browser" and links open there. |
+| `src/focus.rs` | If the app is already open, brings its window to the front (X11) instead of starting it again, so web apps like Teams don't pile up windows or tabs. Matches the window's class (`StartupWMClass`, or the program name), never its title; a browser web app never matches the browser itself. |
 | `src/linux.rs` | Reads `.desktop` files from the XDG folders, Snap and Flatpak, honouring hidden and desktop-specific entries. Launches via `gio launch`, falling back to `gtk-launch`. |
 | `src/windows.rs` | Reads Start Menu shortcuts and adds built-ins (Notepad, Calculator, Settings…). Launches with `start`. |
 

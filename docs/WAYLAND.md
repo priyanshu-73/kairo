@@ -11,6 +11,7 @@ Wayland is the modern Linux display system, used by default in Ubuntu, Fedora an
 | Global hotkey | Works | **GNOME:** apps can't grab global shortcuts. Add a custom shortcut in *Settings → Keyboard* that runs `kairo --toggle` (from M1). **KDE/Hyprland/Sway:** usually works, or use the same trick. |
 | See-through overlay | Works | **KDE, Sway, Hyprland:** full support via *layer-shell* (M3). **GNOME:** best-effort fullscreen window. It may not stay on top of fullscreen apps. |
 | Tray icon | Works | GNOME needs the "AppIndicator" extension. |
+| Button names (accessibility tree) | Every app, with positions | Apps running through XWayland (many Electron apps, older programs): the same as X11. **Native Wayland apps** (GTK 4, most GNOME apps, Firefox): Kairo gets their buttons' names but not where they are (Wayland keeps window positions private), so it presses them **by name** through the accessibility system, with no mouse move. The window title comes from the same place. |
 
 ## X11 notes
 

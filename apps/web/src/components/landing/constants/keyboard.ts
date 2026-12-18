@@ -22,7 +22,7 @@ export const ROWS: Key[][] = [
   ],
   [
     { label: 'caps', w: 1.75 },
-    ...'ASDFGHJKL'.split('').map((l) => ({ label: l, id: l === 'K' ? 'k' : undefined })),
+    ...'ASDFGHJKL'.split('').map((l) => ({ label: l })),
     { label: ';' },
     { label: "'" },
     { label: 'enter', w: 2.25 },
@@ -36,14 +36,14 @@ export const ROWS: Key[][] = [
     { label: 'shift', w: 2.75 },
   ],
   [
-    { label: 'ctrl', w: 1.5, id: 'ctrl' },
+    { label: 'ctrl', w: 1.5 },
     { label: '❖', w: 1.25, sub: 'super' },
     { label: 'alt', w: 1.25, id: 'alt' },
-    { label: '', w: 6.25, sub: 'space' },
+    { label: '', w: 6.25, sub: 'space', id: 'space' },
     { label: 'alt', w: 1.25 },
     { label: 'fn', w: 1.25 },
     { label: 'ctrl', w: 1.5 },
   ],
 ];
 
-export const CHORD = ['ctrl', 'alt', 'k']; // Kairo's hotkey: Ctrl + Alt + K
+export const CHORD = ['alt', 'space']; // Kairo's hotkey: Alt + Space

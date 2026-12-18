@@ -110,7 +110,11 @@ pub fn list(root: &UiaNode, max_listed: usize) -> Vec<(usize, Element)> {
         if let Some((word, tier)) = kind(n.control_type) {
             let named = !n.name.trim().is_empty();
             if (tier == Tier::Control || named) && n.rect[2] > 0 && n.rect[3] > 0 {
-                found.push(Found { node: n, word, tier });
+                found.push(Found {
+                    node: n,
+                    word,
+                    tier,
+                });
             }
         }
         if n.password {
@@ -142,10 +146,7 @@ pub fn list(root: &UiaNode, max_listed: usize) -> Vec<(usize, Element)> {
 }
 
 /// Is a live element still the one that was listed? `Ok(rect)` if so.
-pub fn same(
-    listed: (i32, &str),
-    now: (i32, &str, bool, [i32; 4]),
-) -> Result<Rect, String> {
+pub fn same(listed: (i32, &str), now: (i32, &str, bool, [i32; 4])) -> Result<Rect, String> {
     let (control_type, name, offscreen, r) = now;
     if control_type != listed.0 || name != listed.1 {
         return Err(format!(
@@ -188,7 +189,12 @@ mod tests {
             n(2, control::LIST_ITEM, "Aravind", [100, 100, 200, 40]),
             n(3, control::LIST_ITEM, "Asha", [100, 140, 200, 40]),
         ];
-        let mut w = n(0, control::WINDOW, "Chat | Asha | Microsoft Teams", [0, 0, 1000, 700]);
+        let mut w = n(
+            0,
+            control::WINDOW,
+            "Chat | Asha | Microsoft Teams",
+            [0, 0, 1000, 700],
+        );
         w.children = vec![
             n(8, control::TEXT, "Asha", [300, 60, 200, 30]),
             list,
@@ -207,7 +213,9 @@ mod tests {
             .into_iter()
             .map(|(h, e)| (h, e.id, e.role, e.name))
             .collect();
-        let row = |h: usize, id: &str, role: &str, name: &str| (h, id.to_string(), role.to_string(), name.to_string());
+        let row = |h: usize, id: &str, role: &str, name: &str| {
+            (h, id.to_string(), role.to_string(), name.to_string())
+        };
         assert_eq!(
             got,
             vec![
@@ -230,13 +238,27 @@ mod tests {
     fn same_refuses_a_changed_or_hidden_element() {
         let listed = (control::LIST_ITEM, "Asha");
         assert_eq!(
-            same(listed, (control::LIST_ITEM, "Asha", false, [100, 180, 200, 40])),
+            same(
+                listed,
+                (control::LIST_ITEM, "Asha", false, [100, 180, 200, 40])
+            ),
             Ok(Rect::new(100, 180, 200, 40))
         );
-        assert!(same(listed, (control::LIST_ITEM, "Aravind", false, [100, 140, 200, 40]))
-            .unwrap_err()
-            .contains("changed"));
-        assert!(same(listed, (control::LIST_ITEM, "Asha", true, [100, 140, 200, 40])).is_err());
-        assert!(same(listed, (control::BUTTON, "Asha", false, [100, 140, 200, 40])).is_err());
+        assert!(same(
+            listed,
+            (control::LIST_ITEM, "Aravind", false, [100, 140, 200, 40])
+        )
+        .unwrap_err()
+        .contains("changed"));
+        assert!(same(
+            listed,
+            (control::LIST_ITEM, "Asha", true, [100, 140, 200, 40])
+        )
+        .is_err());
+        assert!(same(
+            listed,
+            (control::BUTTON, "Asha", false, [100, 140, 200, 40])
+        )
+        .is_err());
     }
 }

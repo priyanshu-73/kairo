@@ -14,7 +14,7 @@ wayland = ["dep:kairo-portal"]
 
 [dependencies]
 async-trait.workspace = true
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "jpeg"] }
 kairo-core.workspace = true
 tokio = { workspace = true, features = ["rt", "time"] }
 

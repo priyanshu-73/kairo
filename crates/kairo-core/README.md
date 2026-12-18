@@ -66,6 +66,7 @@ flowchart TB
 | `src/session.rs` | The state machine: which state may follow which, plus `Session`, which remembers the current state. |
 | `src/geometry.rs` | Points, rectangles, and the `Scaler` that converts the AI's small picture to real pixels and back. |
 | `src/frame.rs` | A screenshot in memory (never on disk) and the `ChangeDetector` speed trick. |
+| `src/space.rs` | The **empty space finder**: lays squared paper over the screenshot, marks squares with text or pictures in them as busy, and returns the biggest boxes of plain squares. The overlay writes answers there, so they never cover what you are reading. |
 | `src/budget.rs` | Counts tokens and money in micro-dollars and stops at your limit. |
 | `src/ports.rs` | The traits (plugs): eyes, frame encoder, hands, accessibility, safety gate, confirmer, app launcher, and AI providers (`ModelProvider` plus a per-task `ProviderSession`, started with a `TaskContext`: which computer and what's installed). |
 | `src/error.rs` | One error type shared by every crate. |
@@ -80,7 +81,8 @@ cargo doc -p kairo-core --open    # browse the API docs in your web browser
 
 ## Things that can go wrong
 
-- **Problem**: "Kairo got stuck doing the same thing over and over". **Why**: the AI kept repeating a step that didn't work (for example, clicking a folder in a Save dialog). **Fix**: describe the task differently, or do that step yourself. The limits are `repeat_nudge` / `repeat_stop` in `AgentConfig`.
+- **Problem**: "The AI kept replying without doing anything". **Why**: three replies in a row had no steps and no words (often a model that can't follow the reply format). Two replies with words but no steps simply end the task and show the words. **Fix**: say the task differently, or choose a stronger model.
+- **Problem**: "Kairo got stuck doing the same thing over and over". **Why**: the AI kept repeating a step that didn't work (for example, clicking a folder in a Save dialog). **Fix**: describe the task differently, or do that step yourself. The limits are `repeat_nudge` (2) / `repeat_stop` (3) in `AgentConfig`; batches that only scroll or wait never count.
 
 - **Problem**: `InvalidTransition` error. **Why**: something sent an event at the wrong moment, such as "plan ready" while idle. **Fix**: check the state diagram in `src/session.rs`. The bug is in the caller, not here.
 - **Problem**: clicks land in the wrong place on a second monitor. **Why**: the `Scaler` was built with the wrong `origin` or `physical` size. **Fix**: build it from the `Display` the screenshot came from, using physical pixels and not "logical" scaled ones.

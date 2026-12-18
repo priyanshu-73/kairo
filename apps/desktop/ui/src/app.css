@@ -1,16 +1,51 @@
 /* Shared design tokens for all Kairo windows. */
+/* Fonts ship inside the app (the page may not load anything from the web). */
+@import '@fontsource-variable/inter/wght.css';
+@import '@fontsource-variable/jetbrains-mono/wght.css';
+
 :root {
+  /* Colour */
   --bg: #0f0d0e;
   --bg-raised: #1a1718;
+  --bg-sunken: #141213;
   --border: #2e2a2b;
+  --border-strong: #423c3d;
   --text: #f5f6fa;
-  --text-dim: #9aa0b4;
+  --text-dim: #a3a8ba;
+  --text-faint: #7b8093;
   --accent: #ff6363;
-  --accent-soft: rgb(255 99 99 / 0.18);
+  --accent-hover: #ff7a7a;
+  --accent-soft: rgb(255 99 99 / 0.14);
   --danger: #ffb547;
   --ok: #3ddc97;
-  --radius: 14px;
-  --font: Inter, 'Segoe UI', Ubuntu, Cantarell, system-ui, sans-serif;
+
+  /* Type: one scale for every window */
+  --font: 'Inter Variable', Inter, 'Segoe UI Variable', 'Segoe UI', Ubuntu, Cantarell, system-ui, sans-serif;
+  --mono: 'JetBrains Mono Variable', 'JetBrains Mono', ui-monospace, 'Cascadia Code', monospace;
+  --fs-xs: 12px;
+  --fs-sm: 13px;
+  --fs-base: 14px;
+  --fs-md: 15px;
+  --fs-lg: 17px;
+  --fs-xl: 22px;
+  --fs-2xl: 28px;
+
+  /* Space: a 4 px grid */
+  --sp-1: 4px;
+  --sp-2: 8px;
+  --sp-3: 12px;
+  --sp-4: 16px;
+  --sp-5: 20px;
+  --sp-6: 24px;
+  --sp-8: 32px;
+  --sp-10: 40px;
+
+  /* Shape and controls */
+  --radius-sm: 8px;
+  --radius: 12px;
+  --radius-lg: 16px;
+  --control-h: 36px;
+  --ring: 0 0 0 3px rgb(255 99 99 / 0.35);
   color-scheme: dark;
 }
 
@@ -22,7 +57,25 @@ html,
 body {
   margin: 0;
   font-family: var(--font);
+  font-size: var(--fs-base);
+  line-height: 1.5;
   color: var(--text);
+  font-feature-settings: 'cv11', 'ss01', 'tnum' 0;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+h1,
+h2,
+h3 {
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+}
+
+code,
+kbd {
+  font-family: var(--mono);
+  font-size: 0.92em;
 }
 
 body.settings {
@@ -38,38 +91,94 @@ body.overlay {
 
 button {
   font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 550;
   color: inherit;
   background: var(--bg-raised);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 8px 14px;
+  border-radius: var(--radius-sm);
+  min-height: var(--control-h);
+  padding: 0 var(--sp-4);
   cursor: pointer;
+  transition:
+    background 0.12s,
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+button:hover:not(:disabled) {
+  border-color: var(--border-strong);
+  background: #221e1f;
 }
 button.primary {
   background: var(--accent);
   border-color: var(--accent);
+  color: #fff;
+}
+button.primary:hover:not(:disabled) {
+  background: var(--accent-hover);
+  border-color: var(--accent-hover);
 }
 button.danger {
   border-color: var(--danger);
   color: var(--danger);
 }
 button:disabled {
-  opacity: 0.5;
+  opacity: 0.45;
   cursor: default;
+}
+button:focus-visible {
+  outline: none;
+  box-shadow: var(--ring);
 }
 
 input,
-select {
+select,
+textarea {
   font: inherit;
+  font-size: var(--fs-base);
   color: var(--text);
-  background: var(--bg-raised);
+  background: var(--bg-sunken);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  padding: 8px 12px;
+  border-radius: var(--radius-sm);
   width: 100%;
+  transition:
+    border-color 0.12s,
+    box-shadow 0.12s;
+}
+input,
+select {
+  min-height: var(--control-h);
+  padding: 0 var(--sp-3);
+}
+textarea {
+  padding: var(--sp-2) var(--sp-3);
+  line-height: 1.5;
+}
+input[type='checkbox'],
+input[type='radio'] {
+  width: 16px;
+  min-height: 16px;
+  height: 16px;
+  padding: 0;
+  margin: 0;
+  flex: none;
+  accent-color: var(--accent);
+}
+input::placeholder {
+  color: var(--text-faint);
+}
+input:hover,
+select:hover,
+textarea:hover {
+  border-color: var(--border-strong);
 }
 input:focus,
-select:focus {
-  outline: 2px solid var(--accent);
-  outline-offset: 1px;
+select:focus,
+textarea:focus {
+  outline: none;
+  border-color: var(--accent);
+  box-shadow: var(--ring);
+}
+::selection {
+  background: rgb(255 99 99 / 0.35);
 }

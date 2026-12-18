@@ -57,6 +57,14 @@ pub trait InputSink: Send + Sync {
     /// Do one action. `ClickElement` is resolved to a click by the agent
     /// before it gets here, so sinks may return `Unsupported` for it.
     async fn perform(&self, action: &Action) -> Result<()>;
+
+    /// Put `text` in all at once through the clipboard (Ctrl+V), then put
+    /// back what was on the clipboard before. Much faster than typing long
+    /// text, and it arrives whole (no autocomplete or focus delays eating
+    /// letters). `Ok(false)`: this sink can't, so type it instead.
+    async fn paste(&self, _text: &str) -> Result<bool> {
+        Ok(false)
+    }
 }
 
 /// The human touched the mouse or keyboard.
@@ -122,6 +130,22 @@ pub trait A11yTree: Send + Sync {
     async fn locate(&self, _id: &str) -> Result<Option<Rect>> {
         Ok(None)
     }
+    /// Press element `id` through the accessibility API itself (its
+    /// "click"/"press" action, or focus for a text field), without moving
+    /// the pointer. Used for elements whose position on screen is unknown
+    /// (native Wayland apps report positions inside their own window only).
+    /// `Ok(false)`: this backend can't.
+    async fn activate(&self, _id: &str) -> Result<bool> {
+        Ok(false)
+    }
+}
+
+impl Element {
+    /// Is its position on screen known? (Not for native Wayland apps: their
+    /// elements come with an empty rect and are pressed by id.)
+    pub fn placed(&self) -> bool {
+        self.rect.width > 0 && self.rect.height > 0
+    }
 }
 
 /// What the safety engine decided about one action.
@@ -166,6 +190,10 @@ pub trait AppLauncher: Send + Sync {
     async fn apps(&self) -> Result<Vec<String>>;
     /// Open the best match for `name`. Returns the name of the app that was opened.
     async fn open(&self, name: &str) -> Result<String>;
+    /// The name of the user's default web browser, if known.
+    async fn default_browser(&self) -> Option<String> {
+        None
+    }
 }
 
 /// Facts about the computer, given to the model at the start of a task.
@@ -175,6 +203,9 @@ pub struct TaskContext {
     pub system: String,
     /// Installed app names the model can pass to `open_app`.
     pub apps: Vec<String>,
+    /// The user's default web browser ("Google Chrome"), if known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub default_browser: Option<String>,
 }
 
 /// How a provider talks to Kairo.

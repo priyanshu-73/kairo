@@ -303,6 +303,10 @@ pub enum Overlay {
         shape: Shape,
         /// Where, in physical pixels.
         rect: Rect,
+        /// An element from the "Visible UI elements" list (`e12`): when set,
+        /// the shape goes around that element's real bounds instead of `rect`.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        element: Option<String>,
         /// Optional caption.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         label: Option<String>,

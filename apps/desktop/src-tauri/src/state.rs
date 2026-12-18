@@ -1,6 +1,6 @@
 //! Shared app state, managed by Tauri and handed to every command.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 
@@ -21,6 +21,10 @@ pub struct AppState {
     pub status: Mutex<SessionState>,
     /// Kill switch of the task that's running, if any.
     pub run: Mutex<Option<watch::Sender<bool>>>,
+    /// What the running task was asked (for "change of plan" by voice).
+    pub task: std::sync::Mutex<Option<String>>,
+    /// Commands that arrived while a task ran, done one after another.
+    pub queue: std::sync::Mutex<VecDeque<String>>,
     /// Open "are you sure?" questions, by id.
     pub confirms: std::sync::Mutex<HashMap<u64, oneshot::Sender<bool>>>,
     /// Next confirmation id.
@@ -29,6 +33,8 @@ pub struct AppState {
     pub human: HumanWatcher,
     /// API key storage (OS keyring).
     pub keys: KeyStore,
+    /// The last 30 minutes of tasks (in memory only).
+    pub memory: crate::memory::Memory,
 }
 
 impl AppState {
@@ -40,10 +46,13 @@ impl AppState {
             settings: Mutex::new(settings),
             status: Mutex::new(SessionState::Idle),
             run: Mutex::new(None),
+            task: std::sync::Mutex::new(None),
+            queue: std::sync::Mutex::new(VecDeque::new()),
             confirms: std::sync::Mutex::new(HashMap::new()),
             next_confirm: AtomicU64::new(1),
             human: HumanWatcher::default(),
             keys: KeyStore::default(),
+            memory: crate::memory::Memory::default(),
         })
     }
 }

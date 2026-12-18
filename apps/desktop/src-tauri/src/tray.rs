@@ -12,9 +12,10 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
     let badge = MenuItem::with_id(app, "badge", "Show / hide the badge", true, None::<&str>)?;
     let stop = MenuItem::with_id(app, "stop", "Stop Kairo", true, None::<&str>)?;
     let settings = MenuItem::with_id(app, "settings", "Settings…", true, None::<&str>)?;
+    let setup = MenuItem::with_id(app, "setup", "Run setup again…", true, None::<&str>)?;
     let sep = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "Quit Kairo", true, None::<&str>)?;
-    let menu = Menu::with_items(app, &[&open, &badge, &stop, &settings, &sep, &quit])?;
+    let menu = Menu::with_items(app, &[&open, &badge, &stop, &settings, &setup, &sep, &quit])?;
 
     let mut tray = TrayIconBuilder::with_id("kairo")
         .tooltip("Kairo")
@@ -25,6 +26,7 @@ pub fn create(app: &AppHandle) -> tauri::Result<()> {
             "badge" => windows::badge::toggle_visible(app),
             "stop" => crate::commands::session::stop_now(app),
             "settings" => windows::settings::show(app),
+            "setup" => windows::onboarding::show(app),
             "quit" => app.exit(0),
             _ => {}
         });

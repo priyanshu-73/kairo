@@ -9,7 +9,8 @@
 //! | Linux Wayland | `kairo-portal`: ScreenCast portal + PipeWire stream (feature `wayland`) |
 //!
 //! Use [`default_source`] to get the right backend automatically, and
-//! [`encode::PngEncoder`] to shrink frames before they go to the AI.
+//! [`encode::AutoEncoder`] to shrink frames before they go to the AI (PNG, or
+//! JPEG when the PNG would be big).
 
 pub mod encode;
 

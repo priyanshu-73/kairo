@@ -1,6 +1,7 @@
 //! Helpers for Kairo's three windows (declared in `tauri.conf.json`).
 
 pub mod badge;
+pub mod onboarding;
 pub mod overlay;
 pub mod settings;
 

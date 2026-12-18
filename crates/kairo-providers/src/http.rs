@@ -52,6 +52,13 @@ impl Http {
         }
     }
 
+    /// Is this Google's Gemini API (its OpenAI-compatible endpoint)? Gemini
+    /// differs in a few places: no `/audio/transcriptions`, and its model
+    /// list includes Live-only models that plain requests can't use.
+    pub fn is_gemini(&self) -> bool {
+        self.base.contains("generativelanguage.googleapis.com")
+    }
+
     /// The server root: the base URL without a trailing `/v1` (Ollama's native API lives there).
     pub fn root(&self) -> String {
         self.base
@@ -98,6 +105,29 @@ impl Http {
             .map_err(|e| Error::Provider(format!("unexpected response: {e}")))
     }
 
+    /// POST a raw body (e.g. multipart audio), return JSON.
+    pub async fn post_bytes(&self, path: &str, content_type: &str, body: Vec<u8>) -> Result<Value> {
+        let url = self.url(path);
+        let resp = self
+            .authed(self.client.post(&url))
+            .header("content-type", content_type)
+            .body(body)
+            .timeout(std::time::Duration::from_secs(60))
+            .send()
+            .await
+            .map_err(|e| Error::Provider(format!("could not reach {url}: {e}")))?;
+        let status = resp.status();
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| Error::Provider(e.to_string()))?;
+        if !status.is_success() {
+            return Err(Error::Provider(explain(status.as_u16(), &text)));
+        }
+        serde_json::from_str(&text)
+            .map_err(|e| Error::Provider(format!("unexpected response: {e}")))
+    }
+
     /// List model ids the key can use (`GET {base}/models`). Spends no tokens.
     pub async fn list_models(&self) -> Result<Vec<String>> {
         #[derive(Deserialize)]
@@ -125,15 +155,110 @@ impl Http {
         let list: List = serde_json::from_str(&text)
             .map_err(|e| Error::Provider(format!("unexpected /models response: {e}")))?;
         let mut ids: Vec<String> = list.data.into_iter().map(|m| m.id).collect();
+        if self.is_gemini() {
+            ids = self.keep_gemini_callable(ids).await;
+        }
         ids.sort();
         Ok(ids)
     }
+
+    /// Gemini lists every model, including Live-only ones (such as
+    /// `gemini-4-live`) that answer plain requests with HTTP 400. Ask
+    /// Gemini's native model list which ones take ordinary calls
+    /// (`generateContent`) and keep only those. If that list can't be read,
+    /// drop the ids that look Live-only instead.
+    async fn keep_gemini_callable(&self, ids: Vec<String>) -> Vec<String> {
+        match self.gemini_callable_models().await {
+            Some(ok) => ids
+                .into_iter()
+                .filter(|id| ok.contains(&gemini_model_name(id)))
+                .collect(),
+            None => ids.into_iter().filter(|id| !looks_live_only(id)).collect(),
+        }
+    }
+
+    /// Names (`models/…`) of the Gemini models that support `generateContent`.
+    async fn gemini_callable_models(&self) -> Option<std::collections::HashSet<String>> {
+        #[derive(Deserialize)]
+        struct Page {
+            #[serde(default)]
+            models: Vec<Model>,
+            #[serde(default, rename = "nextPageToken")]
+            next: Option<String>,
+        }
+        #[derive(Deserialize)]
+        struct Model {
+            name: String,
+            #[serde(default, rename = "supportedGenerationMethods")]
+            methods: Vec<String>,
+        }
+        let key = self.key.as_ref()?;
+        // `…/v1beta/openai` → `…/v1beta/models`.
+        let native = format!(
+            "{}/models",
+            self.base.trim_end_matches('/').trim_end_matches("/openai")
+        );
+        let mut out = std::collections::HashSet::new();
+        let mut token: Option<String> = None;
+        for _ in 0..10 {
+            let mut req = self
+                .client
+                .get(&native)
+                .header("x-goog-api-key", key.expose())
+                .query(&[("pageSize", "1000")])
+                .timeout(std::time::Duration::from_secs(15));
+            if let Some(t) = &token {
+                req = req.query(&[("pageToken", t.as_str())]);
+            }
+            let resp = req.send().await.ok()?;
+            if !resp.status().is_success() {
+                return None;
+            }
+            let page: Page = resp.json().await.ok()?;
+            out.extend(
+                page.models
+                    .into_iter()
+                    .filter(|m| m.methods.iter().any(|x| x == "generateContent"))
+                    .map(|m| m.name),
+            );
+            match page.next.filter(|t| !t.is_empty()) {
+                Some(t) => token = Some(t),
+                None => return Some(out),
+            }
+        }
+        Some(out)
+    }
 }
+
+/// `gemini-pro-latest` and `models/gemini-pro-latest` are the same model.
+fn gemini_model_name(id: &str) -> String {
+    if id.starts_with("models/") {
+        id.to_string()
+    } else {
+        format!("models/{id}")
+    }
+}
+
+/// Gemini's Live-only models carry `live` as a word in their id
+/// (`gemini-4-live`, `gemini-transcribe-live-1`, `…-native-audio-…`).
+fn looks_live_only(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    id.contains("native-audio") || id.split(['-', '/', '.']).any(|w| w == "live")
+}
+
+/// How every "bad key" error starts (HTTP 401 or 403), so callers can tell a
+/// refused key from a network problem: see [`crate::key_rejected`].
+pub const KEY_REJECTED: &str = "the API key was rejected";
 
 /// Turn an HTTP error into a sentence a person can act on.
 pub fn explain(status: u16, body: &str) -> String {
     let detail = serde_json::from_str::<Value>(body)
         .ok()
+        // Gemini wraps its error in a one-item array: `[{"error": {…}}]`.
+        .map(|v| match v {
+            Value::Array(mut a) if !a.is_empty() => a.swap_remove(0),
+            v => v,
+        })
         .and_then(|v| {
             v.pointer("/error/message")
                 .or_else(|| v.get("message"))
@@ -143,7 +268,7 @@ pub fn explain(status: u16, body: &str) -> String {
         .unwrap_or_default();
     let hint = match status {
         400 => "the provider rejected the request",
-        401 | 403 => "the API key was rejected",
+        401 | 403 => KEY_REJECTED,
         404 => "not found: check the base URL and model name",
         413 => "the request was too large (screenshot too big?)",
         429 => "rate limited or out of credit; try again in a moment",
@@ -172,5 +297,42 @@ mod tests {
             explain(500, "oops"),
             "the provider had a problem; try again (HTTP 500)"
         );
+    }
+
+    #[test]
+    fn explains_gemini_array_errors() {
+        let m = explain(
+            400,
+            r#"[{"error":{"code":400,"message":"models/gemini-4-live only supports real-time bidirectional streaming via WebSocket (bidiGenerateContent).","status":"INVALID_ARGUMENT"}}]"#,
+        );
+        assert_eq!(
+            m,
+            "the provider rejected the request (HTTP 400): models/gemini-4-live only supports real-time bidirectional streaming via WebSocket (bidiGenerateContent)."
+        );
+    }
+
+    #[test]
+    fn spots_gemini_live_only_ids() {
+        for id in [
+            "models/gemini-4-live",
+            "models/gemini-3.5-transcribe-live",
+            "models/gemini-transcribe-live-1",
+            "gemini-2.5-flash-native-audio-preview",
+        ] {
+            assert!(looks_live_only(id), "{id}");
+        }
+        for id in [
+            "models/gemini-pro-latest",
+            "models/gemini-3.5-transcribe",
+            "models/gemini-4-hydrogen",
+            "olive-7b",
+        ] {
+            assert!(!looks_live_only(id), "{id}");
+        }
+        assert_eq!(
+            gemini_model_name("gemini-pro-latest"),
+            "models/gemini-pro-latest"
+        );
+        assert_eq!(gemini_model_name("models/x"), "models/x");
     }
 }

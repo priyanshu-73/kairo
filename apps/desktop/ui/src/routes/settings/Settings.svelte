@@ -5,11 +5,13 @@
    * never keeps them after saving and only ever shows a hint like "…a1b2".
    */
   import { onMount } from 'svelte';
+  import LocalSpeech from '../../lib/components/LocalSpeech.svelte';
+  import ModelPicker from '../../lib/components/ModelPicker.svelte';
+  import CloudSpeech from '../../lib/components/CloudSpeech.svelte';
+  import { PLATFORMS, profileFor } from '../../lib/catalog';
   import {
     api,
     errorText,
-    presetProfile,
-    type ProviderKind,
     type ProviderProfile,
     type Settings as SettingsData,
   } from '../../lib/ipc';
@@ -24,25 +26,18 @@
 
   const selected = $derived(settings?.profiles.find((p) => p.id === selectedId) ?? null);
 
-  const kinds: { kind: ProviderKind; label: string; note: string }[] = [
-    { kind: 'anthropic', label: 'Anthropic', note: 'Claude with computer use' },
-    { kind: 'open_ai', label: 'OpenAI', note: 'Computer use, or Realtime for voice' },
-    {
-      kind: 'open_ai_compatible',
-      label: 'Local / compatible',
-      note: 'Ollama, vLLM, LM Studio, OpenRouter…',
-    },
-  ];
-
   // Save automatically shortly after any change, so nothing picked here is ever lost.
   let loaded = false;
   let saveTimer: ReturnType<typeof setTimeout> | undefined;
+  let pending = false;
   let savedNote = $state<string | null>(null);
   $effect(() => {
     const snapshot = settings ? JSON.stringify($state.snapshot(settings)) : null;
     if (!snapshot || !loaded) return;
+    pending = true;
     clearTimeout(saveTimer);
     saveTimer = setTimeout(async () => {
+      pending = false;
       try {
         await api.saveSettings(JSON.parse(snapshot));
         savedNote = 'Saved';
@@ -53,14 +48,28 @@
     }, 500);
   });
 
-  onMount(async () => {
-    try {
-      settings = await api.getSettings();
-      setTimeout(() => (loaded = true), 0);
+  /** Save now (cloud voice asks the server, which reads the saved profile). */
+  async function flush() {
+    clearTimeout(saveTimer);
+    pending = false;
+    if (settings) await api.saveSettings($state.snapshot(settings));
+  }
+
+  /** Fresh settings: setup may have changed them while this window was hidden. */
+  async function reload() {
+    if (pending) return;
+    loaded = false;
+    settings = await api.getSettings();
+    if (!settings.profiles.some((p) => p.id === selectedId))
       selectedId = settings.active_profile ?? settings.profiles[0]?.id ?? null;
-    } catch (e) {
-      status = { kind: 'error', text: errorText(e) };
-    }
+    setTimeout(() => (loaded = true), 0);
+  }
+
+  onMount(() => {
+    reload().catch((e) => (status = { kind: 'error', text: errorText(e) }));
+    const onFocus = () => void reload().catch(() => {});
+    window.addEventListener('focus', onFocus);
+    return () => window.removeEventListener('focus', onFocus);
   });
 
   // Load the key hint whenever the selected profile changes.
@@ -76,17 +85,10 @@
         .catch(() => {});
   });
 
-  function uniqueId(base: string): string {
-    const ids = new Set(settings?.profiles.map((p) => p.id));
-    let id = base;
-    for (let i = 2; ids.has(id); i++) id = `${base}-${i}`;
-    return id;
-  }
-
-  function addProfile(kind: ProviderKind) {
-    if (!settings) return;
-    const p: ProviderProfile = presetProfile(kind);
-    p.id = uniqueId(p.id);
+  function addPlatform(id: string) {
+    const pl = PLATFORMS.find((x) => x.id === id);
+    if (!settings || !pl) return;
+    const p = profileFor(pl, new Set(settings.profiles.map((x) => x.id)));
     settings.profiles.push(p);
     settings.active_profile ??= p.id;
     selectedId = p.id;
@@ -153,6 +155,7 @@
   <header>
     <h1>Settings</h1>
     <span class="saved" aria-live="polite">{savedNote ?? 'Changes save automatically'}</span>
+    <button type="button" onclick={() => api.openOnboarding()}>Run setup again</button>
   </header>
 
   {#if status}
@@ -178,9 +181,17 @@
           {/each}
         </ul>
         <div class="add">
-          {#each kinds as k}
-            <button title={k.note} onclick={() => addProfile(k.kind)}>+ {k.label}</button>
-          {/each}
+          <select
+            value=""
+            aria-label="Add an AI platform"
+            onchange={(e) => {
+              addPlatform(e.currentTarget.value);
+              e.currentTarget.value = '';
+            }}
+          >
+            <option value="" disabled>+ Add an AI platform…</option>
+            {#each PLATFORMS as k (k.id)}<option value={k.id}>{k.name}: {k.note}</option>{/each}
+          </select>
         </div>
       </div>
 
@@ -214,27 +225,28 @@
             <label>
               Coordinates
               <select bind:value={selected.coordinates}>
-                <option value="auto">Auto (Qwen3-VL → 0–1000 grid, others → pixels)</option>
+                <option value="auto">Auto (Qwen3-VL and Gemini → 0–1000 grid, others → pixels)</option>
                 <option value="pixels">Pixels of the screenshot</option>
                 <option value="grid1000">0–1000 grid</option>
               </select>
             </label>
           {/if}
 
-          <label>
-            Model
+          <div class="model-field">
+            <span>Model</span>
             <span class="row">
               {#if models.length}
-                <select bind:value={selected.model}>
-                  <option value="" disabled>Choose a model</option>
-                  {#each models as m}<option value={m}>{m}</option>{/each}
-                </select>
+                <ModelPicker {models} value={selected.model} onpick={(m) => { if (selected) selected.model = m; }} />
               {:else}
-                <input bind:value={selected.model} placeholder="Click “Test” to list models" />
+                <input
+                  bind:value={selected.model}
+                  placeholder="Click “Test” to list models"
+                  aria-label="Model"
+                />
               {/if}
               <button onclick={test} disabled={testing}>Test</button>
             </span>
-          </label>
+          </div>
 
           <label>
             Mode
@@ -245,6 +257,12 @@
               >
             </select>
           </label>
+          {#if selected.mode === 'streaming'}
+            <p class="help">
+              Keeps one live connection open for the whole task, so each step starts faster. Pick
+              a Realtime model such as gpt-realtime (Test lists them).
+            </p>
+          {/if}
 
           <label>
             Spending limit per session (USD)
@@ -266,10 +284,85 @@
     <section>
       <h2>Shortcuts</h2>
       <div class="grid">
-        <label>Open command bar <input bind:value={settings.hotkey} /></label>
+        <label>Open Kairo <input bind:value={settings.hotkey} /></label>
         <label>Stop Kairo (kill switch) <input bind:value={settings.kill_switch} /></label>
       </div>
       <p class="help">Shortcut changes apply the next time Kairo starts.</p>
+    </section>
+
+    <section>
+      <h2>Voice</h2>
+      <label class="check">
+        <input type="checkbox" bind:checked={settings.voice_enabled} />
+        Talk to Kairo
+      </label>
+      {#if settings.voice_enabled}
+        <div class="choices">
+          <label class="check">
+            <input type="radio" value="hold" bind:group={settings.voice_mode} />
+            <span><b>Hold to talk</b>: hold <b>{settings.hotkey}</b> while you speak. A quick tap opens the panel for typing. Recommended: only you are heard.</span>
+          </label>
+          <label class="check">
+            <input type="radio" value="live" bind:group={settings.voice_mode} />
+            <span
+              ><b>Live</b>: tap <b>{settings.hotkey}</b> once, then just talk. Each sentence runs when
+              you pause; talk while Kairo works to change course, or say "stop". Tap again, or say
+              "stop listening", to end. Best in a quiet room: it hears everyone.</span
+            >
+          </label>
+        </div>
+
+        <h3>Speech to text</h3>
+        <div class="choices">
+          <label class="check">
+            <input type="radio" value="local" bind:group={settings.voice_engine} />
+            <span><b>On this PC</b> (recommended): private, free, no API key. Uses the open Whisper model.</span>
+          </label>
+          <label class="check">
+            <input type="radio" value="provider" bind:group={settings.voice_engine} />
+            <span><b>Cloud</b>: your provider's speech to text. Only the speech models it has are offered.</span>
+          </label>
+        </div>
+
+        <div class="engine">
+          {#if settings.voice_engine === 'local'}
+            <LocalSpeech bind:settings />
+          {:else}
+            <CloudSpeech bind:settings {flush} />
+            <p class="help">Cloud voice sends your voice to that company; Kairo asks you to agree first.</p>
+          {/if}
+        </div>
+
+        <div class="grid">
+          <label>
+            Language you speak: one code such as en or hi. Leave empty to detect it (best if you mix Hindi and English).
+            <input bind:value={settings.voice_language} placeholder="detect" maxlength="8" />
+          </label>
+        </div>
+        <label class="check">
+          <input type="checkbox" bind:checked={settings.noise_reduction} />
+          Reduce background noise (fans, traffic, typing) before listening
+        </label>
+        <label class="check">
+          <input type="checkbox" bind:checked={settings.voice_near_only} />
+          Ignore far-away voices: Kairo learns how loud you are from your commands and ignores
+          speech much quieter than that (people across the room, a video, a call on speaker)
+        </label>
+        <p class="help">
+          Audio stays in memory and is never saved. On this computer, nothing you say leaves the
+          machine; the model is downloaded once from Hugging Face and checked before use. A new
+          shortcut needs a restart; everything else applies at once.
+        </p>
+      {/if}
+    </section>
+
+    <section>
+      <h2>Memory</h2>
+      <label class="check">
+        <input type="checkbox" bind:checked={settings.session_memory} />
+        Remember the last 30 minutes of tasks, so follow-ups like "send the same to Priya" work. Kept in
+        memory only: never saved, gone when Kairo quits. Turning this off forgets it at the next task.
+      </label>
     </section>
 
     <section>
@@ -334,84 +427,107 @@
 
 <style>
   main {
-    max-width: 720px;
+    max-width: 760px;
     margin: 0 auto;
-    padding: 24px;
-  }
-  .saved {
-    font-size: 13px;
-    color: var(--text-dim);
+    padding: var(--sp-8) var(--sp-8) var(--sp-10);
   }
   header {
     display: flex;
-    justify-content: space-between;
+    gap: var(--sp-3);
     align-items: center;
+    padding-bottom: var(--sp-2);
   }
   h1 {
     margin: 0;
-    font-size: 22px;
+    flex: 1;
+    font-size: var(--fs-2xl);
+    font-weight: 700;
+    letter-spacing: -0.02em;
   }
-  h2 {
-    font-size: 15px;
-    margin: 0 0 6px;
+  .saved {
+    font-size: var(--fs-xs);
+    color: var(--text-faint);
   }
   section {
-    margin-top: 22px;
-    padding: 18px;
+    margin-top: var(--sp-5);
+    padding: var(--sp-6);
     background: var(--bg-raised);
     border: 1px solid var(--border);
-    border-radius: var(--radius);
+    border-radius: var(--radius-lg);
+  }
+  h2 {
+    margin: 0 0 var(--sp-1);
+    font-size: var(--fs-lg);
+    font-weight: 650;
+  }
+  h3 {
+    margin: var(--sp-5) 0 var(--sp-2);
+    font-size: var(--fs-xs);
+    font-weight: 650;
+    text-transform: uppercase;
+    letter-spacing: 0.06em;
+    color: var(--text-faint);
   }
   .help {
     color: var(--text-dim);
-    font-size: 13px;
-    margin: 4px 0 12px;
+    font-size: var(--fs-sm);
+    line-height: 1.55;
+    margin: var(--sp-1) 0 var(--sp-4);
+    max-width: 62ch;
   }
   .grid {
     display: grid;
     grid-template-columns: 1fr 1fr;
-    gap: 14px;
-    margin-top: 12px;
+    gap: var(--sp-4) var(--sp-5);
+    margin-top: var(--sp-4);
   }
   label {
     display: flex;
     flex-direction: column;
-    gap: 6px;
-    font-size: 13px;
+    gap: var(--sp-2);
+    font-size: var(--fs-sm);
+    font-weight: 500;
     color: var(--text-dim);
   }
   label.check {
     flex-direction: row;
-    align-items: center;
-    margin-top: 12px;
+    align-items: flex-start;
+    gap: var(--sp-3);
+    margin-top: var(--sp-4);
+    color: var(--text);
+    font-weight: 400;
+    line-height: 1.5;
   }
   label.check input {
-    width: auto;
+    margin-top: 2px;
   }
-  textarea {
-    font: inherit;
-    color: var(--text);
-    background: var(--bg);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 8px;
-    resize: vertical;
+  .choices {
+    display: grid;
+    gap: var(--sp-1);
+  }
+  .choices label.check {
+    margin-top: var(--sp-2);
+  }
+  .engine {
+    margin: var(--sp-3) 0 var(--sp-2) calc(16px + var(--sp-3));
   }
   .row {
     display: flex;
-    gap: 8px;
+    gap: var(--sp-2);
   }
   .row.end {
     justify-content: flex-end;
-    margin-top: 14px;
+    margin-top: var(--sp-5);
+    padding-top: var(--sp-4);
+    border-top: 1px solid var(--border);
   }
   .providers ul {
     list-style: none;
     padding: 0;
-    margin: 0 0 10px;
+    margin: var(--sp-3) 0;
     display: flex;
     flex-wrap: wrap;
-    gap: 8px;
+    gap: var(--sp-2);
   }
   .providers .selected {
     border-color: var(--accent);
@@ -419,17 +535,26 @@
   }
   .add {
     display: flex;
-    gap: 8px;
+    gap: var(--sp-2);
     flex-wrap: wrap;
   }
+  .add select {
+    max-width: 360px;
+    color: var(--text-dim);
+    border-style: dashed;
+  }
   .tag {
-    font-size: 11px;
-    margin-left: 6px;
+    font-size: var(--fs-xs);
+    font-weight: 600;
+    margin-left: var(--sp-2);
     color: var(--ok);
   }
   .status {
-    margin: 12px 0 0;
-    font-size: 13px;
+    margin: var(--sp-4) 0 0;
+    padding: var(--sp-2) var(--sp-3);
+    border-radius: var(--radius-sm);
+    font-size: var(--fs-sm);
+    background: var(--bg-raised);
   }
   .status.ok {
     color: var(--ok);
@@ -439,5 +564,20 @@
   }
   .status.info {
     color: var(--text-dim);
+  }
+  @media (max-width: 620px) {
+    .grid {
+      grid-template-columns: 1fr;
+    }
+    main {
+      padding: var(--sp-5);
+    }
+  }
+  .model-field {
+    display: grid;
+    gap: 6px;
+  }
+  .model-field .row {
+    align-items: flex-start;
   }
 </style>

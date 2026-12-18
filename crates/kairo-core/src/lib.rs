@@ -11,6 +11,8 @@
 //! - [`frame`]: a screenshot in memory, plus a cheap "did the screen change?"
 //!   detector so we only send new pictures when something changed.
 //! - [`session`]: the state machine (listening → planning → acting → …).
+//! - [`space`]: finds empty, plain parts of the screen, where the overlay can
+//!   write answers without covering what you are looking at.
 //! - [`budget`]: stops a session before it spends more money than allowed.
 //! - [`platform`]: detects Windows / X11 / Wayland from the environment.
 //! - [`ports`]: the traits (plugs) that platform crates and providers
@@ -28,5 +30,6 @@ pub mod geometry;
 pub mod platform;
 pub mod ports;
 pub mod session;
+pub mod space;
 
 pub use error::{Error, Result};

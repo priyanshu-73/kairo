@@ -22,8 +22,40 @@ pub struct Settings {
     pub hotkey: String,
     /// Shortcut that stops Kairo immediately, from anywhere.
     pub kill_switch: String,
-    /// Talk to Kairo with your voice (M4).
+    /// Talk to Kairo (see `voice_mode`).
     pub voice_enabled: bool,
+    /// "hold" (default): hold the shortcut while you talk. "live": tap the
+    /// open shortcut once, then just talk, sentence after sentence, until you
+    /// tap it again (it hears everyone in the room).
+    pub voice_mode: String,
+    /// "local": speech to text on this computer (Whisper, downloaded once).
+    /// "provider": a provider's speech-to-text API (`voice_profile`).
+    pub voice_engine: String,
+    /// Which local Whisper model: "base", "small" or "turbo".
+    pub voice_local_model: String,
+    /// No longer used: Kairo doesn't read anything aloud. Kept so old
+    /// settings files still load.
+    pub speak_replies: bool,
+    /// Take background noise (fans, traffic, keyboards) out of the microphone.
+    pub noise_reduction: bool,
+    /// Live listening ignores voices much quieter than yours (people
+    /// further away, a video, a call on speaker).
+    pub voice_near_only: bool,
+    /// Hold to talk became the default (live listening picks up the whole
+    /// room). Missing in older settings files: they move to hold to talk
+    /// once, and a later choice of Live is kept.
+    #[serde(default)]
+    pub hold_to_talk_default: bool,
+    /// Remember the last 30 minutes of tasks (in memory only, never saved),
+    /// so follow-ups like "send the same to Priya" work.
+    pub session_memory: bool,
+    /// Profile whose server turns speech into text (OpenAI or OpenAI-compatible).
+    /// `None`: the active profile if it can, else the first one that can.
+    pub voice_profile: Option<String>,
+    /// Speech-to-text model; empty means the provider's usual one.
+    pub voice_model: String,
+    /// Language you speak, as a two-letter code ("en", "hi"); empty means detect it.
+    pub voice_language: String,
     /// How fast the agent's pointer moves: 1.0 = normal, lower is slower and easier to follow.
     pub cursor_speed: f32,
     /// Seconds to wait for your OK on risky actions before cancelling them.
@@ -36,6 +68,15 @@ pub struct Settings {
     /// tree), so the AI can pick "e3: Asha" instead of guessing pixels.
     /// On Linux this turns on the desktop's accessibility support.
     pub read_screen_elements: bool,
+    /// First-run setup is finished (see `onboarding.rs`). Set only by
+    /// `finish_onboarding`; `save_settings` keeps the stored value.
+    pub onboarded: bool,
+    /// The setup page to come back to after a restart (`"agent"`, `"share"`…).
+    pub onboarding_step: Option<String>,
+    /// Companies the user agreed may receive screenshots, text or voice
+    /// ("Anthropic", "OpenAI", "the server at 10.0.0.5"). Nothing is sent to
+    /// anyone missing from this list. Set only by `accept_consent`.
+    pub consent: Vec<String>,
 }
 
 impl Default for Settings {
@@ -43,14 +84,28 @@ impl Default for Settings {
         Self {
             profiles: Vec::new(),
             active_profile: None,
-            hotkey: "ctrl+alt+k".into(),
+            hotkey: "alt+space".into(),
             kill_switch: "ctrl+alt+escape".into(),
             voice_enabled: false,
+            voice_mode: "hold".into(),
+            voice_engine: "local".into(),
+            voice_local_model: "small".into(),
+            speak_replies: false,
+            noise_reduction: true,
+            voice_near_only: true,
+            hold_to_talk_default: true,
+            session_memory: true,
+            voice_profile: None,
+            voice_model: String::new(),
+            voice_language: String::new(),
             cursor_speed: 1.0,
             confirm_timeout_secs: 10,
             policy: Policy::default(),
             telemetry: false,
             read_screen_elements: true,
+            onboarded: false,
+            onboarding_step: None,
+            consent: Vec::new(),
         }
     }
 }
@@ -64,12 +119,20 @@ impl Settings {
     /// Load from disk, or return defaults if there is no file yet.
     pub fn load(dir: &Path) -> std::io::Result<Self> {
         match std::fs::read(Self::path(dir)) {
-            Ok(bytes) => serde_json::from_slice(&bytes).map_err(|e| {
-                std::io::Error::new(
-                    std::io::ErrorKind::InvalidData,
-                    format!("settings.json is invalid: {e}"),
-                )
-            }),
+            Ok(bytes) => serde_json::from_slice::<Self>(&bytes)
+                .map(|mut s| {
+                    if !s.hold_to_talk_default {
+                        s.voice_mode = "hold".into();
+                        s.hold_to_talk_default = true;
+                    }
+                    s
+                })
+                .map_err(|e| {
+                    std::io::Error::new(
+                        std::io::ErrorKind::InvalidData,
+                        format!("settings.json is invalid: {e}"),
+                    )
+                }),
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
         }
@@ -88,5 +151,51 @@ impl Settings {
     pub fn active(&self) -> Option<&ProviderProfile> {
         let id = self.active_profile.as_deref()?;
         self.profiles.iter().find(|p| p.id == id)
+    }
+
+    /// The profile that turns speech into text when voice uses the cloud:
+    /// the one picked in Settings, else the active one if it can, else the
+    /// first that can. `None` when no profile can.
+    pub fn voice_profile(&self) -> Option<&ProviderProfile> {
+        use kairo_providers::transcribe::can_transcribe;
+        let chosen = self
+            .voice_profile
+            .as_ref()
+            .and_then(|id| self.profiles.iter().find(|p| &p.id == id));
+        chosen
+            .or_else(|| self.active().filter(|p| can_transcribe(p.kind)))
+            .or_else(|| self.profiles.iter().find(|p| can_transcribe(p.kind)))
+            .filter(|p| can_transcribe(p.kind))
+    }
+
+    /// Keep the fields only Kairo itself writes (setup progress and consent)
+    /// from `current`: a window saving an older copy must not undo them.
+    pub fn keep_owned(mut self, current: &Settings) -> Self {
+        self.onboarded = current.onboarded;
+        self.onboarding_step = current.onboarding_step.clone();
+        self.consent = current.consent.clone();
+        self
+    }
+}
+
+#[cfg(test)]
+mod hold_to_talk_tests {
+    use super::*;
+
+    #[test]
+    fn older_settings_move_to_hold_to_talk_once() {
+        let dir = std::env::temp_dir().join(format!("kairo-settings-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        // An older file: live listening, no marker.
+        std::fs::write(Settings::path(&dir), r#"{"voice_mode":"live"}"#).unwrap();
+        let s = Settings::load(&dir).unwrap();
+        assert_eq!(s.voice_mode, "hold");
+        // Choosing Live afterwards is kept.
+        let mut s = s;
+        s.voice_mode = "live".into();
+        s.save(&dir).unwrap();
+        assert_eq!(Settings::load(&dir).unwrap().voice_mode, "live");
+        assert_eq!(Settings::default().voice_mode, "hold");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

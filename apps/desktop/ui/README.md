@@ -38,12 +38,17 @@ flowchart LR
 
 | File | What it does (one sentence) |
 |---|---|
-| `index.html`, `overlay.html`, `settings.html` | One page per Tauri window. |
+| `index.html`, `overlay.html`, `settings.html`, `onboarding.html` | One page per Tauri window. |
 | `src/lib/ipc.ts` | TypeScript types that **mirror the Rust structs**, plus one wrapper per Rust command. |
 | `src/stores/session.svelte.ts` | Shared, reactive session state and the friendly label for each state. |
 | `src/routes/badge/Badge.svelte` | The **jelly badge**. Drag it anywhere: a tiny spring simulation stretches it the way it moves and wobbles it back to round. Click it to open the panel: type, press Enter. Escape closes it, ■ stops Kairo, and the **Yes/No card with a countdown** appears when Kairo asks (Enter = yes, Escape = no). While Kairo works it folds back, ripples (thinking) or spins a ring (acting), and lets clicks pass through. |
-| `src/routes/overlay/Overlay.svelte` | The see-through layer: frame and badge while Kairo is acting. |
+| `src/routes/overlay/Overlay.svelte` | The see-through layer: Kairo's ghost pointer, hand-drawn circles, boxes and arrows, and speech bubbles. Like a person pointing at your screen: captions go on whichever side has room, and nothing is ever drawn past the edge of its monitor. |
 | `src/routes/settings/Settings.svelte` | Providers and keys, model list from "Test", shortcuts, safety lists, privacy. |
+| `src/routes/onboarding/Onboarding.svelte` | **First-run setup**: pick your AI (key checked before saving), what is sent and to whom, permissions, voice, practice. |
+| `src/lib/catalog.ts` | Every AI platform Kairo knows (Gemini, OpenRouter, Groq, Ollama…), with its address and where to get a key, so nobody has to look one up. |
+| `src/lib/onboardingFlow.ts` | Setup's order and gates as plain rules: Skip never passes "what is sent" or Permissions, and a restart resumes where you left off. |
+| `src/lib/components/LocalSpeech.svelte` | "On this PC" voice: the Whisper models to download, with progress. Used by setup and Settings. |
+| `src/lib/components/CloudSpeech.svelte` | "Cloud" voice: asks your provider which speech models it has and offers only those. Used by setup and Settings. |
 | `src/app.css` | Shared colours and form styles. |
 
 ## How to run and test it

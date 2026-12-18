@@ -377,7 +377,7 @@ pub fn tools() -> Value {
         },
         {
             "name": "kairo_annotate",
-            "description": "Draw on the user's screen to show them something (it does not click). Coordinates are screenshot pixels.",
+            "description": "Draw on the user's screen to show them something (it does not click). Coordinates are screenshot pixels. When the thing is in the Visible UI elements list, also give its id as element: the shape then fits it exactly.",
             "input_schema": {
                 "type": "object",
                 "properties": {
@@ -386,6 +386,7 @@ pub fn tools() -> Value {
                     "y": { "type": "integer" },
                     "width": { "type": "integer" },
                     "height": { "type": "integer" },
+                    "element": { "type": "string", "description": "Id from the Visible UI elements list, e.g. e12" },
                     "label": { "type": "string", "description": "Short caption shown next to the shape" }
                 },
                 "required": ["shape", "x", "y", "width", "height"],
@@ -564,6 +565,7 @@ fn map_custom(name: &str, input: &Value) -> std::result::Result<(Vec<Step>, bool
                         n("width").max(1) as u32,
                         n("height").max(1) as u32,
                     ),
+                    element: input["element"].as_str().map(str::to_string),
                     label: input["label"].as_str().map(str::to_string),
                     ttl_ms: 4000,
                 })],

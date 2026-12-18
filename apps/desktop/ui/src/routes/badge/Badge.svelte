@@ -9,6 +9,8 @@
    *   happening: it ripples while thinking and spins a ring while acting.
    *   Clicks pass through it then, so it never blocks anything.
    * - When Kairo needs your OK, the panel opens with a Yes/No countdown.
+   * - With voice on, the blob glows and swells with your voice while it
+   *   listens (hold the shortcut, or click the microphone in the panel).
    *
    * The jelly is a tiny spring simulation: drag speed stretches the blob
    * along the direction it moves, and when you let go the spring wobbles it
@@ -17,7 +19,7 @@
   import { onMount, tick } from 'svelte';
   import { getCurrentWindow } from '@tauri-apps/api/window';
   import { api, errorText, onBadgeOpen, type SessionState } from '../../lib/ipc';
-  import { connectSession, session, stateLabel } from '../../stores/session.svelte';
+  import { connectSession, session, stateLabel, voice } from '../../stores/session.svelte';
 
   const BUSY: SessionState[] = ['planning', 'acting', 'observing'];
 
@@ -33,8 +35,13 @@
   let flash = $state<'done' | 'bad' | null>(null);
 
   const busy = $derived(BUSY.includes(session.state) || session.state === 'awaiting_confirm');
+  const listening = $derived(voice.state === 'listening');
   const mood = $derived(
-    session.state === 'awaiting_confirm'
+    listening
+      ? 'listen'
+      : voice.state === 'transcribing'
+        ? 'think'
+        : session.state === 'awaiting_confirm'
       ? 'ask'
       : session.state === 'planning' || session.state === 'observing'
         ? 'think'
@@ -123,6 +130,10 @@
 
   function onPointerDown(e: PointerEvent) {
     if (e.button !== 0) return;
+    // While Kairo works, a press on the blob is Kairo's own mouse passing
+    // over it, not you: it must never drag the blob across the screen (or
+    // open the panel over what Kairo is doing). The kill switch still stops it.
+    if (BUSY.includes(session.state)) return;
     down = { x: e.screenX, y: e.screenY };
     dragging = false;
     (e.currentTarget as HTMLElement).setPointerCapture(e.pointerId);
@@ -202,6 +213,7 @@
     e.preventDefault();
     error = null;
     session.message = null;
+    session.heard = null;
     session.spentUsd = 0;
     try {
       await api.submitCommand(text);
@@ -216,7 +228,20 @@
     session.confirm = null;
   }
 
+  function mic() {
+    error = null;
+    if (listening) void api.voiceStop();
+    else api.voiceStart().catch((err) => (error = errorText(err)));
+  }
+
   function onKey(e: KeyboardEvent) {
+    // While Kairo works, an Escape here may be Kairo's own key press (closing a
+    // popup), not you: never let it end live listening. "Stop" and the kill
+    // switch still do.
+    if (listening && e.key === 'Escape' && !busy) {
+      void api.voiceCancel();
+      return;
+    }
     if (session.confirm) {
       if (e.key === 'Escape') answer(false);
       if (e.key === 'Enter') {
@@ -248,9 +273,15 @@
         flash = s === 'done' ? 'done' : 'bad';
         setTimeout(() => (flash = null), 1400);
         poke(-0.14);
-        // Show the result without stealing your keyboard.
+        // Answers are written on the screen itself, next to what they are
+        // about (the overlay), so the panel stays shut after a task that
+        // worked. Only a failure opens it (without stealing your keyboard),
+        // and not while you talk to Kairo, nor when the next command is
+        // about to start.
         setTimeout(() => {
-          if (session.message || error) void api.badgeSetOpen(true, false);
+          const talking = voice.live || voice.state !== 'idle';
+          if (s === 'failed' && (session.message || error) && !talking && session.queued === 0)
+            void api.badgeSetOpen(true, false);
         }, 200);
       }
     }
@@ -297,10 +328,11 @@
       class="blob {mood}"
       class:flash-done={flash === 'done'}
       class:flash-bad={flash === 'bad'}
+      style:--level={voice.level.toFixed(3)}
       role="button"
       tabindex="0"
       aria-label="Kairo: {stateLabel[session.state]}. Click to type, drag to move."
-      title="Kairo · {stateLabel[session.state]}{busy ? ' · move your mouse to take over' : ''}"
+      title="Kairo · {stateLabel[session.state]}{busy ? ' · move your mouse to take over' : ''}{session.queued ? ` · ${session.queued} waiting` : ''}"
       onpointerdown={onPointerDown}
       onpointermove={onPointerMove}
       onpointerup={onPointerUp}
@@ -323,6 +355,9 @@
     >
       <span class="halo" aria-hidden="true"></span>
       <span class="body" aria-hidden="true"><span class="k">K</span></span>
+      {#if session.queued > 0}
+        <span class="queued" aria-label="{session.queued} waiting">{session.queued}</span>
+      {/if}
     </div>
   </div>
 
@@ -332,17 +367,37 @@
         <input
           bind:this={input}
           bind:value={text}
-          placeholder={busy ? stateLabel[session.state] : 'Tell your computer what to do…'}
+          placeholder={listening
+            ? 'Listening… just talk'
+            : voice.state === 'transcribing'
+              ? 'Writing down what you said…'
+              : busy
+                ? `${stateLabel[session.state]} Type what to do next…`
+                : 'Tell your computer what to do…'}
           aria-label="Command"
           autocomplete="off"
           spellcheck="false"
-          disabled={busy}
         />
         {#if busy}
           <button type="button" class="icon danger" title="Stop" onclick={() => api.killSwitch()}
             >■</button
           >
         {:else}
+          <button
+            type="button"
+            class="icon"
+            class:live={listening}
+            title={listening ? 'Stop and run what I said' : 'Talk instead of typing'}
+            aria-label={listening ? 'Stop listening' : 'Talk'}
+            onclick={mic}
+          >
+            {#if listening}■{:else}
+              <svg width="16" height="16" viewBox="0 0 24 24" aria-hidden="true">
+                <rect x="8" y="2" width="8" height="13" rx="4" fill="currentColor" />
+                <path d="M5 11a7 7 0 0 0 14 0M12 18v4" stroke="currentColor" stroke-width="2" fill="none" stroke-linecap="round" />
+              </svg>
+            {/if}
+          </button>
           <button type="button" class="icon" title="Settings" onclick={() => api.openSettings()}
             >⚙</button
           >
@@ -364,15 +419,16 @@
           <div class="confirm__text">
             <b id="confirm-what">Allow: {session.confirm.what}?</b>
             <small>{session.confirm.why}</small>
+            {#if session.confirm.by_voice}<small>Say “yes” or “no”.</small>{/if}
           </div>
           <button type="button" onclick={() => answer(false)}>No</button>
           <button type="button" class="primary" onclick={() => answer(true)}>Yes</button>
         </div>
       {/if}
 
-      {#if error || session.message}
+      {#if error || session.heard || session.message}
         <p class="card note" class:error={!!error}>
-          {error ?? session.message}
+          {error ?? session.heard ?? session.message}
           {#if session.spentUsd > 0}<span class="cost">· ${session.spentUsd.toFixed(3)}</span>{/if}
         </p>
       {:else if busy && session.acting}
@@ -502,6 +558,51 @@
     mask: radial-gradient(circle, transparent 60%, #000 62%);
     animation: spin 0.9s linear infinite;
   }
+  /* Commands waiting their turn. */
+  .queued {
+    position: absolute;
+    top: -4px;
+    right: -4px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 9px;
+    background: var(--accent);
+    color: #fff;
+    font: 600 11px/18px var(--font-sans, sans-serif);
+    text-align: center;
+    pointer-events: none;
+    box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
+  }
+
+  /* Listening: the blob swells and glows with your voice. */
+  .listen .body {
+    scale: calc(1 + var(--level, 0) * 0.22);
+    transition:
+      scale 0.08s linear,
+      background 0.4s,
+      box-shadow 0.4s;
+    animation-duration: 1.8s;
+  }
+  .listen .halo {
+    opacity: calc(0.35 + var(--level, 0) * 0.65);
+    border: 3px solid rgb(255 99 99 / 0.8);
+    scale: calc(1 + var(--level, 0) * 0.35);
+    transition:
+      scale 0.08s linear,
+      opacity 0.08s linear;
+  }
+  .icon.live {
+    color: #fff;
+    background: var(--accent);
+    border-color: transparent;
+    animation: breathe 1.2s ease-in-out infinite;
+  }
+  @keyframes breathe {
+    50% {
+      box-shadow: 0 0 0 6px var(--accent-soft);
+    }
+  }
   .ask .body {
     background:
       radial-gradient(circle at 32% 28%, rgb(255 255 255 / 0.55), transparent 34%),
@@ -601,11 +702,12 @@
   .entry input {
     border: none;
     background: transparent;
-    font-size: 16px;
+    font-size: var(--fs-md);
     padding: 6px 2px;
   }
   .entry input:focus {
     outline: none;
+    box-shadow: none;
   }
   .icon {
     flex: none;
@@ -623,7 +725,8 @@
     box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
   }
   .note {
-    font-size: 13px;
+    font-size: var(--fs-sm);
+    line-height: 1.45;
     color: var(--text-dim);
     display: -webkit-box;
     -webkit-line-clamp: 3;
@@ -660,7 +763,8 @@
     color: var(--text-dim);
   }
   .confirm button {
-    padding: 6px 12px;
+    min-height: 32px;
+    padding: 0 var(--sp-3);
   }
   .ring {
     width: 28px;

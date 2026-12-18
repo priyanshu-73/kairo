@@ -155,6 +155,20 @@ const SYNONYMS: &[(&[&str], &[&str])] = &[
     ),
 ];
 
+/// Does the user just mean "a web browser" ("browser", "the internet")?
+pub fn means_a_browser(query: &str) -> bool {
+    let q = query.trim().trim_matches('"').trim_start_matches("the ");
+    [
+        "browser",
+        "web browser",
+        "internet",
+        "web",
+        "default browser",
+    ]
+    .iter()
+    .any(|n| eq(n, q))
+}
+
 fn eq(a: &str, b: &str) -> bool {
     a.trim().eq_ignore_ascii_case(b.trim())
 }
@@ -290,6 +304,8 @@ mod tests {
         let apps = ubuntu();
         assert_eq!(resolve(&apps, "word").unwrap().name, "LibreOffice Writer");
         assert_eq!(resolve(&apps, "browser").unwrap().name, "Firefox");
+        assert!(means_a_browser("the browser") && means_a_browser("Web Browser"));
+        assert!(!means_a_browser("Brave Web Browser"));
         assert_eq!(resolve(&apps, "cmd").unwrap().name, "Terminal");
         assert_eq!(resolve(&apps, "file explorer").unwrap().name, "Files");
         assert_eq!(

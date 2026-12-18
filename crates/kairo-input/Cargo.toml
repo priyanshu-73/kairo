@@ -15,9 +15,10 @@ wayland = ["dep:kairo-portal"]
 [dependencies]
 async-trait.workspace = true
 kairo-core.workspace = true
-tokio = { workspace = true, features = ["sync", "time"] }
+tokio = { workspace = true, features = ["sync", "time", "rt"] }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
+arboard.workspace = true
 enigo.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]

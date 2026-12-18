@@ -3,28 +3,33 @@
 //! The Tauri shell that wires Kairo together:
 //! - a **tray icon** (menu: open command bar, settings, quit);
 //! - **global hotkeys**: open the badge's panel, plus a kill switch that always stops Kairo;
-//! - three **windows**: the jelly badge (click it to type), the see-through overlay and Settings;
+//! - four **windows**: the jelly badge (click it to type), the see-through overlay, Settings
+//!   and first-run setup (`onboarding.rs`);
 //! - **commands** the web UI can call (save settings, store API keys, test a connection, run a task).
 
 mod commands;
 mod confirm;
 mod error;
 mod hotkeys;
+mod memory;
+mod onboarding;
 mod settings;
+mod speech_model;
 mod state;
 mod tray;
+mod voice;
 mod windows;
 
 use tauri::Manager;
 
-/// Bring up the right window: Settings until a provider is set up, else the badge's panel.
+/// Bring up the right window: setup until it is finished, else the badge's panel.
 fn show_main(app: &tauri::AppHandle) {
     let first_run = app
         .try_state::<state::AppState>()
-        .and_then(|s| s.settings.try_lock().ok().map(|g| g.profiles.is_empty()))
+        .and_then(|s| s.settings.try_lock().ok().map(|g| !g.onboarded))
         .unwrap_or(false);
     if first_run {
-        windows::settings::show(app);
+        windows::onboarding::show(app);
     } else {
         windows::badge::set_open(app, true, true);
     }
@@ -32,7 +37,11 @@ fn show_main(app: &tauri::AppHandle) {
 
 /// Start the app. Called from `main.rs`.
 pub fn run() {
-    kairo_telemetry::init(kairo_telemetry::LogFormat::Pretty);
+    // Timings and errors only: never screen contents, typed text or keys.
+    match kairo_telemetry::default_log_file() {
+        Some(f) => kairo_telemetry::init_with_file(&f),
+        None => kairo_telemetry::init(kairo_telemetry::LogFormat::Pretty),
+    }
     kairo_input::init_platform();
 
     tauri::Builder::default()
@@ -41,12 +50,20 @@ pub fn run() {
             show_main(app);
         }))
         .plugin(hotkeys::plugin())
-        .on_window_event(|window, event| {
-            if let tauri::WindowEvent::Moved(_) = event {
-                if window.label() == windows::badge::LABEL {
-                    windows::badge::on_moved(window.app_handle());
-                }
+        .on_window_event(|window, event| match event {
+            tauri::WindowEvent::Moved(_) if window.label() == windows::badge::LABEL => {
+                windows::badge::on_moved(window.app_handle());
             }
+            // Closing Settings or setup only hides them: a closed (destroyed)
+            // window could never be opened again from the gear or the tray.
+            tauri::WindowEvent::CloseRequested { api, .. }
+                if [windows::settings::LABEL, windows::onboarding::LABEL]
+                    .contains(&window.label()) =>
+            {
+                api.prevent_close();
+                let _ = window.hide();
+            }
+            _ => {}
         })
         .setup(|app| {
             let config_dir = app.path().app_config_dir()?;
@@ -57,7 +74,7 @@ pub fn run() {
                 (
                     s.hotkey.clone(),
                     s.kill_switch.clone(),
-                    s.profiles.is_empty(),
+                    !s.onboarded,
                 )
             };
             match kairo_input::start_watching(&state.human) {
@@ -71,15 +88,17 @@ pub fn run() {
             }
             app.manage(state);
             app.manage(windows::badge::BadgeState::default());
+            app.manage(voice::Voice::default());
+            voice::warm_up(app.handle());
 
             tray::create(app.handle())?;
             windows::overlay::cover_all_monitors(app.handle())?;
             let failed = hotkeys::register(app.handle(), &hotkey, &kill_switch)?;
 
-            // The badge is always there; Settings opens on first run.
+            // The badge is always there; setup opens until it is finished.
             windows::badge::init(app.handle());
             if first_run {
-                windows::settings::show(app.handle());
+                windows::onboarding::show(app.handle());
             }
             if !failed.is_empty() {
                 use tauri::Emitter;
@@ -109,12 +128,27 @@ pub fn run() {
             commands::session::kill_switch,
             commands::session::answer_confirm,
             commands::session::get_session_state,
+            commands::session::queued_count,
+            commands::session::voice_start,
+            commands::session::voice_stop,
+            commands::session::voice_cancel,
+            commands::session::speech_models,
+            commands::session::download_speech_model,
             commands::windows::badge_set_open,
             commands::windows::badge_sync,
             commands::windows::badge_passthrough,
             commands::windows::badge_drag_start,
             commands::windows::badge_drag_move,
             commands::windows::open_settings,
+            commands::onboarding::onboarding_info,
+            commands::onboarding::set_onboarding_step,
+            commands::onboarding::accept_consent,
+            commands::onboarding::finish_onboarding,
+            commands::onboarding::open_onboarding,
+            commands::onboarding::check_and_save_key,
+            commands::onboarding::cloud_speech_models,
+            commands::onboarding::check_setup,
+            commands::onboarding::play_test_reply,
         ])
         .run(tauri::generate_context!())
         .expect("error while running Kairo");

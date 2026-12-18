@@ -1,6 +1,6 @@
 [package]
 name = "kairo-audio"
-description = "Microphone in, speech detection, optional local speech-to-text, and speaker out"
+description = "Microphone in, speech detection and spoken replies"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -8,8 +8,22 @@ license.workspace = true
 repository.workspace = true
 
 [dependencies]
+cpal.workspace = true
+nnnoiseless.workspace = true
+whisper-rs = { workspace = true, optional = true }
+tracing.workspace = true
 
-# M4: cpal (mic/speaker), ort + silero-vad (speech detection), whisper-rs (local speech-to-text, optional feature)
+[features]
+default = ["local-stt"]
+# Speech to text on this computer (whisper.cpp, built from source: needs cmake and a C++ compiler).
+local-stt = ["dep:whisper-rs"]
+
+[target.'cfg(windows)'.dependencies]
+windows = { workspace = true, features = ["Win32_Foundation", "Win32_Media_Speech", "Win32_System_Com"] }
 
 [lints]
 workspace = true
+
+[[example]]
+name = "transcribe"
+required-features = ["local-stt"]

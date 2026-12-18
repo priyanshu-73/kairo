@@ -36,6 +36,7 @@
         "skipTaskbar": true,
         "resizable": false,
         "focus": false,
+        "focusable": false,
         "shadow": false,
         "visible": false
       },
@@ -47,6 +48,17 @@
         "height": 640,
         "minWidth": 560,
         "minHeight": 480,
+        "center": true,
+        "visible": false
+      },
+      {
+        "label": "onboarding",
+        "title": "Welcome to Kairo",
+        "url": "onboarding.html",
+        "width": 720,
+        "height": 700,
+        "minWidth": 600,
+        "minHeight": 560,
         "center": true,
         "visible": false
       }
@@ -80,6 +92,7 @@
           "libwebkit2gtk-4.1-0",
           "libgtk-3-0",
           "libpipewire-0.3-0",
+          "libasound2t64 | libasound2",
           "xdg-desktop-portal"
         ],
         "section": "utils"
