@@ -62,6 +62,7 @@ just check
 
 | If you want to… | Read |
 |---|---|
+| Install Kairo and connect your AI, step by step | [docs/SETUP_GUIDE.md](docs/SETUP_GUIDE.md) |
 | Understand every tool we use, simply explained | [docs/TECH_STACK.md](docs/TECH_STACK.md) |
 | Follow one command from your voice to the mouse click | [docs/HOW_KAIRO_WORKS.md](docs/HOW_KAIRO_WORKS.md) |
 | See the big map of the code | [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) |

@@ -15,6 +15,7 @@ Every page is written so that someone new to programming can follow it. If somet
 
 | Page | About |
 |---|---|
+| [SETUP_GUIDE.md](SETUP_GUIDE.md) | Install Kairo and connect your AI (NVIDIA, Anthropic, OpenAI, local), step by step |
 | [PROVIDERS.md](PROVIDERS.md) | Setting up OpenAI, Anthropic, Ollama and other models |
 | [SAFETY.md](SAFETY.md) | How Kairo avoids doing something you didn't want |
 | [WAYLAND.md](WAYLAND.md) | Linux Wayland: permissions, hotkeys, overlay limits |

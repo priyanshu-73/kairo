@@ -183,6 +183,8 @@ export const api = {
   /** Let clicks pass through the badge (while Kairo works) or not. */
   badgePassthrough: (on: boolean) => invoke<void>('badge_passthrough', { on }),
   openSettings: () => invoke<void>('open_settings'),
+  /** Open a known API key page (setup guide) in the default browser. */
+  openKeyPage: (url: string) => invoke<void>('open_key_page', { url }),
 
   // First-run setup (see `onboarding.rs`).
   onboardingInfo: () => invoke<OnboardingInfo>('onboarding_info'),

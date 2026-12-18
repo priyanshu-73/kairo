@@ -195,6 +195,34 @@
 
   const activePlatform = $derived(active ? platformOf(active) : null);
 
+  /** The setup guide for the chosen platform: its own steps, or the usual three. */
+  const guide = $derived.by(() => {
+    const pl = activePlatform;
+    if (!pl) return [];
+    if (pl.steps) return pl.steps;
+    return [
+      pl.keyAt ? `Open ${pl.keyAt}, sign in and create an API key.` : 'Start the server.',
+      pl.keyAt ? 'Paste the key below and press Check and save.' : 'Paste a key only if your server needs one.',
+      'Press Find models and pick a model that can see images (vision).',
+    ];
+  });
+  let keyPageNote = $state<string | null>(null);
+  async function openKeyPage() {
+    const url = activePlatform?.keyUrl;
+    if (!url) return;
+    keyPageNote = null;
+    try {
+      await api.openKeyPage(url);
+      keyPageNote = 'Opened in your browser. Come back here with the key.';
+    } catch (e) {
+      keyPageNote = errorText(e);
+    }
+  }
+  async function useRecommended() {
+    const m = activePlatform?.model;
+    if (m) await chooseModel(m);
+  }
+
   /** Use a platform: its saved profile if there is one, else a new one. */
   function pick(pl: Platform) {
     if (!settings) return;
@@ -411,7 +439,7 @@
           {/each}
         </div>
         <label class="more">
-          More platforms: Groq, xAI, Mistral, DeepSeek, Together, Fireworks, or on this computer (Ollama, LM Studio, vLLM), or any other server
+          More platforms: OpenRouter, Groq, xAI, Mistral, DeepSeek, Together, Fireworks, LM Studio, vLLM
           <select
             value={activePlatform && !activePlatform.featured ? activePlatform.id : ''}
             onchange={(e) => {
@@ -427,10 +455,27 @@
 
         {#if active}
           <div class="panel">
-            {#if active.kind === 'open_ai_compatible' && (activePlatform?.id === 'custom' || activePlatform?.local)}
+            <section class="guide" aria-label="How to set up {activePlatform?.name}">
+              <b>How to set up {activePlatform?.name}</b>
+              <ol>
+                {#each guide as step, i (i)}<li>{step}</li>{/each}
+              </ol>
+              {#if activePlatform?.keyUrl}
+                <span class="row">
+                  <button type="button" onclick={openKeyPage}>
+                    Open {activePlatform.keyUrl.replace('https://', '')}
+                  </button>
+                  {#if keyPageNote}<span class="dim" role="status">{keyPageNote}</span>{/if}
+                </span>
+              {/if}
+            </section>
+            {#if active.kind === 'open_ai_compatible'}
               <label>
                 Server address
-                <input bind:value={active.base_url} placeholder="http://localhost:11434/v1" />
+                <input
+                  bind:value={active.base_url}
+                  placeholder="https://integrate.api.nvidia.com/v1 or http://localhost:11434/v1"
+                />
               </label>
             {/if}
 
@@ -455,7 +500,6 @@
                   >
                 </span>
               </label>
-              {#if activePlatform?.keyAt}<p class="dim">Get one at {activePlatform.keyAt}.</p>{/if}
             {/if}
             {#if keyCheck}
               <p class={keyCheck.verdict === 'valid' ? 'okline' : 'warn'} role="status">
@@ -477,6 +521,14 @@
                 <button type="button" disabled={busy} onclick={findModels}>Find models</button>
               </span>
             </div>
+            {#if activePlatform?.model && active.model !== activePlatform.model}
+              <p class="dim">
+                Recommended: <b>{activePlatform.model}</b>, the model Kairo is tested with.
+                <button type="button" class="link" disabled={busy} onclick={useRecommended}>Use it</button>
+              </p>
+            {:else if activePlatform?.model}
+              <p class="okline">✓ Using the recommended model.</p>
+            {/if}
             {#if modelWarning}<p class="warn" role="alert">{modelWarning}</p>{/if}
             <p class="data">
               {info.recipients.length
@@ -805,6 +857,22 @@
   }
   .row input {
     flex: 1;
+  }
+  .guide {
+    display: grid;
+    gap: var(--sp-2);
+    padding: var(--sp-3) var(--sp-4);
+    border-radius: var(--radius);
+    background: var(--accent-soft);
+    font-size: var(--fs-sm);
+  }
+  .guide ol {
+    margin: 0;
+    padding-left: 1.3em;
+    display: grid;
+    gap: var(--sp-1);
+    line-height: 1.45;
+    color: var(--text-dim);
   }
   .okline {
     margin: 0;
