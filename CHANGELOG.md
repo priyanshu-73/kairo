@@ -4,6 +4,10 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+## [0.1.0] - 2026-12-18
+
+First public release. Notes for users: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
+
 - Setup: a **How to set up** guide for the chosen AI, with a button that opens its key page (only known key pages can be opened).
 - Setup: **NVIDIA** is a built-in platform (`https://integrate.api.nvidia.com/v1`, key from build.nvidia.com/settings/api-keys) with the tested model `qwen/qwen4-35b-a3b` filled in and offered as "Recommended".
 - Setup: the **Local (Ollama)** and **Local / OpenAI-compatible** cards are back on the first screen, and the server address is shown for every OpenAI-compatible platform.
