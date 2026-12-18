@@ -7,6 +7,12 @@ on:
 permissions:
   contents: write
 
+env:
+  # whisper.cpp tunes itself for the CPU it is built on. GitHub's machines can
+  # have AVX-512, which most PCs don't: there the app dies with "illegal
+  # instruction" as soon as the speech model loads. OFF builds for AVX2 instead.
+  GGML_NATIVE: 'OFF'
+
 jobs:
   build:
     strategy:
@@ -23,6 +29,10 @@ jobs:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
       - uses: Swatinem/rust-cache@v2
+        with:
+          # Cargo doesn't notice when GGML_NATIVE changes, so never reuse a
+          # whisper.cpp that was built without it.
+          key: ggml-portable
       - name: Linux system packages
         if: runner.os == 'Linux'
         run: |
