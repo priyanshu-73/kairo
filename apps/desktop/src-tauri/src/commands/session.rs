@@ -28,8 +28,53 @@ pub const MESSAGE_EVENT: &str = "session://message";
 pub const ACTING_EVENT: &str = "session://acting";
 /// Event: something to draw on the overlay (physical pixels).
 pub const OVERLAY_EVENT: &str = "session://overlay";
+/// Event: where Kairo's ghost pointer is heading (physical pixels).
+pub const POINTER_EVENT: &str = "session://pointer";
 /// Event: money spent so far this session.
 pub const SPENT_EVENT: &str = "session://spent";
+/// Empty places on the screen, where the overlay writes answers (desktop pixels).
+pub const SPACE_EVENT: &str = "session://space";
+/// Event: how many commands wait for the running task to finish.
+pub const QUEUE_EVENT: &str = "session://queue";
+
+/// The longest line of waiting commands; older ones are dropped beyond it.
+const MAX_QUEUED: usize = 10;
+
+fn queue_len(app: &AppHandle) -> usize {
+    app.state::<AppState>().queue.lock().expect("queue").len()
+}
+
+fn emit_queue(app: &AppHandle) {
+    let _ = app.emit(QUEUE_EVENT, queue_len(app));
+}
+
+/// Forget every waiting command. Returns how many there were.
+pub fn clear_queue(app: &AppHandle) -> usize {
+    let n = std::mem::take(&mut *app.state::<AppState>().queue.lock().expect("queue")).len();
+    emit_queue(app);
+    n
+}
+
+/// The task ended: start the next waiting command, if any.
+fn start_next(app: &AppHandle) {
+    let next = app
+        .state::<AppState>()
+        .queue
+        .lock()
+        .expect("queue")
+        .pop_front();
+    emit_queue(app);
+    let Some(next) = next else { return };
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let state = app.state::<AppState>();
+        if let Err(e) = submit_command(app.clone(), state, next).await {
+            say(&app, e.to_string());
+            // Don't let one bad command strand the rest.
+            start_next(&app);
+        }
+    });
+}
 
 /// Payload of [`STATE_EVENT`].
 #[derive(Debug, Clone, Serialize)]
@@ -47,6 +92,12 @@ async fn set_state(app: &AppHandle, s: SessionState, message: Option<String>) {
 
 fn say(app: &AppHandle, text: impl Into<String>) {
     let _ = app.emit(MESSAGE_EVENT, text.into());
+}
+
+/// How many commands wait their turn.
+#[tauri::command]
+pub fn queued_count(app: AppHandle) -> usize {
+    queue_len(&app)
 }
 
 /// Current session state (for windows that open mid-session).
@@ -74,11 +125,39 @@ pub async fn submit_command(
         ));
     };
 
+    // Nothing is sent before setup, nor to a company the user hasn't agreed to.
+    if let Some(who) = crate::onboarding::not_agreed(&settings) {
+        crate::windows::onboarding::show_consent(&app);
+        return Err(CmdError::Invalid(if settings.onboarded {
+            format!("Kairo would now send your screen to {who}. Agree to that in setup first (it just opened).")
+        } else {
+            "Finish setup first: it just opened, and takes about a minute.".into()
+        }));
+    }
+
     let mut run = state.run.lock().await;
     if run.is_some() {
-        return Err(CmdError::Invalid(
-            "Kairo is already working. Press stop first.".into(),
-        ));
+        // Busy: line it up. It starts as soon as the running task ends.
+        let waiting = {
+            let mut q = state.queue.lock().expect("queue");
+            if q.len() >= MAX_QUEUED {
+                q.pop_front();
+            }
+            q.push_back(task);
+            q.len()
+        };
+        drop(run);
+        tracing::info!(waiting, "command queued");
+        emit_queue(&app);
+        say(
+            &app,
+            if waiting == 1 {
+                "Got it: I'll do that next.".to_string()
+            } else {
+                format!("Got it: that's number {waiting} in line.")
+            },
+        );
+        return Ok(());
     }
 
     let key = state.keys.get(&profile.id)?;
@@ -86,11 +165,18 @@ pub async fn submit_command(
     let provider: Arc<dyn kairo_core::ports::ModelProvider> =
         Arc::from(kairo_providers::build(profile.clone(), key)?);
     if provider.info().pricing == Default::default() {
-        say(&app, "Note: Kairo doesn't know this model's prices, so the spending limit can't be enforced.");
+        // Once per model while Kairo runs: repeating it on every task only
+        // covers the screen.
+        static TOLD: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+        let mut told = TOLD.lock().unwrap_or_else(|e| e.into_inner());
+        if !told.contains(&profile.model) {
+            told.push(profile.model.clone());
+            say(&app, "Note: Kairo doesn't know this model's prices, so the spending limit can't be enforced.");
+        }
     }
     let deps = AgentDeps {
         screen: Arc::from(kairo_capture::default_source()?),
-        encoder: Arc::new(kairo_capture::encode::PngEncoder),
+        encoder: Arc::new(kairo_capture::encode::AutoEncoder::default()),
         input: Arc::from(kairo_input::sink_with(kairo_input::InputOptions {
             move_duration: Duration::from_millis((110.0 / speed) as u64),
         })?),
@@ -110,15 +196,33 @@ pub async fn submit_command(
     let (cancel_tx, cancel_rx) = watch::channel(false);
     *run = Some(cancel_tx);
     drop(run);
+    *state.task.lock().expect("task") = Some(task.clone());
     let human = Some(state.human.subscribe());
 
     tracing::info!(provider = ?profile.kind, model = %profile.model, chars = task.chars().count(), "task started");
+    crate::windows::overlay::show(&app);
+
+    // What happened in the last 30 minutes goes along, so follow-ups
+    // ("send the same to Priya") make sense. In memory only (see `memory`).
+    let remember = settings.session_memory;
+    let asked = if remember {
+        state.memory.with_context(&task)
+    } else {
+        // Turned off: forget what was remembered, too.
+        state.memory.forget();
+        task.clone()
+    };
 
     tauri::async_runtime::spawn(async move {
         let (tx, mut rx) = mpsc::unbounded_channel();
+        // The AI's last words, for the memory (not shown while working).
+        let last_note = std::sync::Arc::new(std::sync::Mutex::new(None::<String>));
         let forward = {
             let app = app.clone();
+            let last_note = last_note.clone();
             tauri::async_runtime::spawn(async move {
+                // Notes while working are not shown: Kairo just does the
+                // task. Only the final answer is (see `Done` below).
                 while let Some(ev) = rx.recv().await {
                     match ev {
                         AgentEvent::State(s) => {
@@ -128,7 +232,7 @@ pub async fn submit_command(
                         AgentEvent::Message(m) => {
                             // Log the length only: model text can contain the user's content.
                             tracing::info!(chars = m.chars().count(), "model message");
-                            say(&app, m)
+                            *last_note.lock().expect("note") = Some(m);
                         }
                         AgentEvent::Acting { description } => {
                             // Descriptions never contain typed text (see Action::describe).
@@ -137,6 +241,12 @@ pub async fn submit_command(
                         }
                         AgentEvent::Overlay(o) => {
                             let _ = app.emit(OVERLAY_EVENT, o);
+                        }
+                        AgentEvent::Pointer(p) => {
+                            let _ = app.emit(POINTER_EVENT, p);
+                        }
+                        AgentEvent::FreeSpace(areas) => {
+                            let _ = app.emit(SPACE_EVENT, areas);
                         }
                         AgentEvent::Spent { micro_usd } => {
                             let _ = app.emit(SPENT_EVENT, micro_usd);
@@ -150,24 +260,76 @@ pub async fn submit_command(
             cancel: cancel_rx,
             human,
         };
-        let result = agent::run(&task, provider.as_ref(), &deps, &cfg, controls, &tx).await;
+        let result = agent::run(&asked, provider.as_ref(), &deps, &cfg, controls, &tx).await;
         drop(tx);
         let _ = forward.await;
 
-        match result {
-            Ok(AgentOutcome::Done { .. }) => tracing::info!("task done"),
+        if remember {
+            let note = last_note.lock().expect("note").take();
+            let (outcome, note) = match &result {
+                Ok(AgentOutcome::Done { summary }) => {
+                    ("done".to_string(), summary.clone().or(note))
+                }
+                Ok(AgentOutcome::Interrupted) => (
+                    "NOT finished (stopped when the user took over)".into(),
+                    note,
+                ),
+                Ok(AgentOutcome::Stopped) => {
+                    ("NOT finished (stopped with the kill switch)".into(), note)
+                }
+                Err(e) => (format!("NOT finished (failed: {e})"), note),
+            };
+            app.state::<AppState>()
+                .memory
+                .remember(&task, &outcome, note.as_deref());
+        }
+
+        // Stopping, or taking over the mouse, also drops what was waiting:
+        // you are in charge again.
+        let go_on = match result {
+            Ok(AgentOutcome::Done { summary }) => {
+                tracing::info!("task done");
+                // The answer, when there is one (a question was asked, or why
+                // it couldn't be done). A plain task ends without words.
+                if let Some(m) = summary.filter(|m| !m.trim().is_empty()) {
+                    tracing::info!(chars = m.chars().count(), "answer shown");
+                    say(&app, m);
+                }
+                true
+            }
             Ok(AgentOutcome::Interrupted) => {
                 tracing::info!("task interrupted: human input");
-                say(&app, "You took over, so Kairo stopped.")
+                let dropped = clear_queue(&app);
+                say(
+                    &app,
+                    match dropped {
+                        0 => "You took over, so Kairo stopped.".to_string(),
+                        n => format!(
+                            "You took over, so Kairo stopped (and dropped {n} waiting command{}).",
+                            if n == 1 { "" } else { "s" }
+                        ),
+                    },
+                );
+                false
             }
             Ok(AgentOutcome::Stopped) => {
                 tracing::info!("task stopped: kill switch");
-                say(&app, "Stopped.")
+                clear_queue(&app);
+                crate::windows::overlay::hide(&app);
+                say(&app, "Stopped.");
+                false
             }
-            Err(e) => tracing::warn!(error = %e, "task failed"), // the agent already told the user
-        }
+            Err(e) => {
+                tracing::warn!(error = %e, "task failed"); // the agent already told the user
+                true
+            }
+        };
         *app.state::<AppState>().run.lock().await = None;
-        crate::windows::overlay::hide(&app);
+        if go_on {
+            start_next(&app);
+        }
+        // The overlay hides itself once its last drawing or bubble fades,
+        // so "show me where…" answers stay on screen after the task ends.
     });
     Ok(())
 }
@@ -178,6 +340,67 @@ pub fn answer_confirm(app: AppHandle, id: u64, yes: bool) {
     confirm::answer(&app, id, yes);
 }
 
+/// Microphone button: start (or stop) listening.
+#[tauri::command]
+pub async fn voice_start(app: AppHandle) -> CmdResult<()> {
+    crate::voice::mic_button(&app)
+        .await
+        .map_err(CmdError::Invalid)
+}
+
+/// Stop the running task (if any) without touching voice, wait until it
+/// has really stopped, and return what it was asked. Used when you talk
+/// while Kairo works.
+pub async fn interrupt(app: &AppHandle) -> Option<String> {
+    let state = app.state::<AppState>();
+    let running = state
+        .run
+        .lock()
+        .await
+        .as_ref()
+        .map(|tx| tx.send(true))
+        .is_some();
+    if !running {
+        return None;
+    }
+    confirm::decline_all(app);
+    // The agent checks for a stop between steps; give it up to 5 s.
+    for _ in 0..50 {
+        if state.run.lock().await.is_none() {
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(100)).await;
+    }
+    let task = state.task.lock().expect("task").clone();
+    task
+}
+
+/// The speech models for voice on this computer, and which are downloaded.
+#[tauri::command]
+pub fn speech_models(app: AppHandle) -> Vec<crate::speech_model::ModelStatus> {
+    crate::speech_model::status(&app)
+}
+
+/// Download a speech model (progress arrives as `voice://model-progress`).
+#[tauri::command]
+pub async fn download_speech_model(app: AppHandle, id: String) -> CmdResult<()> {
+    crate::speech_model::download(&app, &id)
+        .await
+        .map_err(CmdError::Invalid)
+}
+
+/// Stop listening now and run what was said so far.
+#[tauri::command]
+pub fn voice_stop(app: AppHandle) {
+    crate::voice::finish(&app);
+}
+
+/// Stop listening and throw the recording away.
+#[tauri::command]
+pub fn voice_cancel(app: AppHandle) {
+    crate::voice::cancel(&app);
+}
+
 /// The kill switch, from the UI.
 #[tauri::command]
 pub fn kill_switch(app: AppHandle) {
@@ -186,6 +409,8 @@ pub fn kill_switch(app: AppHandle) {
 
 /// Stop everything right now. Used by the hotkey, the tray and the UI.
 pub fn stop_now(app: &AppHandle) {
+    crate::voice::cancel(app);
+    clear_queue(app);
     confirm::decline_all(app);
     let app = app.clone();
     tauri::async_runtime::spawn(async move {

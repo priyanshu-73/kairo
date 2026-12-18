@@ -45,14 +45,16 @@ Where things are stored:
 | File | What it does (one sentence) |
 |---|---|
 | `src/main.rs` | Entry point. Hides the console window on Windows release builds. |
-| `src/lib.rs` | Builds the Tauri app: plugins, setup (tray, overlay, hotkeys, first-run Settings) and the command list. |
+| `src/lib.rs` | Builds the Tauri app: plugins, setup (tray, overlay, hotkeys, first-run setup window); closing Settings or setup only hides them and the command list. |
 | `src/state.rs` | `AppState`: settings, the session state machine and the key store, shared by all commands. |
 | `src/settings.rs` | The `Settings` struct with defaults, plus atomic load and save of `settings.json`. |
 | `src/error.rs` | `CmdError`: turns any error into a message the UI can show. |
-| `src/tray.rs` | Tray icon and menu (Open, Stop, Settings, Quit). |
+| `src/tray.rs` | Tray icon and menu (Open, Stop, Settings, Run setup again, Quit). |
+| `src/onboarding.rs` | Setup's rules: **who receives data** (Anthropic, OpenAI, "the server at 10.0.0.5"; a server on this computer counts as nobody), the exact "what is sent" text, and whether your consent still covers everyone. `submit_command` and Cloud voice refuse until it does. |
 | `src/hotkeys.rs` | Global shortcut plugin: open/close the badge's panel, and the kill switch. |
 | `src/windows/*.rs` | `badge.rs`: places the jelly badge (remembers your spot in `badge.json`, checks it is still on a screen), opens its panel toward the middle of the screen, and makes it click-through while Kairo works. Also the overlay (click-through, all monitors, draws nothing by default) and Settings. |
-| `src/commands/*.rs` | Functions the UI may call: settings and keys, session (`submit_command` runs the agent and forwards its events, `answer_confirm`, `kill_switch`), windows. |
+| `src/commands/*.rs` | Functions the UI may call: settings and keys, setup (`check_and_save_key`, `cloud_speech_models`, `check_setup`, `accept_consent`, `finish_onboarding`), session (`submit_command` runs the agent and forwards its events, `answer_confirm`, `kill_switch`), windows. |
+| `src/memory.rs` | Short-term memory, like a sticky note that peels off after 30 minutes: what you asked, how it ended and what Kairo said, sent along with the next task so "send the same to Priya" makes sense. In memory only, never saved; Settings → Memory turns it off. |
 | `src/confirm.rs` | `UiConfirmer`: asks "are you sure?" in the badge's panel (it pops open). No answer before the timeout means **no**. |
 | `tauri.conf.json` | Window definitions, security policy (CSP) and installer settings. |
 | `capabilities/default.json` | What our own windows are allowed to do. No file-system or shell access. |

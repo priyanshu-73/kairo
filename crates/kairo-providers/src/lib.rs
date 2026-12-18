@@ -11,7 +11,8 @@
 //! | [`openai`] | OpenAI | Responses API `computer` tool, `actions` batches |
 //! | [`compat`] | Ollama, vLLM, LM Studio, OpenRouter… | JSON in Kairo's schema |
 //!
-//! Kairo Cloud (`kairo_cloud`) arrives in M7, OpenAI Realtime streaming in M4.
+//! Kairo Cloud (`kairo_cloud`) arrives in M7. OpenAI profiles in `streaming`
+//! mode use the Realtime API (`realtime`).
 
 pub mod anthropic;
 pub mod compat;
@@ -21,6 +22,8 @@ pub mod openai;
 pub mod pricing;
 pub mod profile;
 pub mod prompt;
+pub mod realtime;
+pub mod transcribe;
 
 use kairo_core::ports::ModelProvider;
 use kairo_core::{Error, Result};
@@ -38,6 +41,9 @@ pub fn build(profile: ProviderProfile, key: Option<ApiKey>) -> Result<Box<dyn Mo
     }
     Ok(match profile.kind {
         ProviderKind::Anthropic => Box::new(anthropic::Anthropic::new(profile, key)?),
+        ProviderKind::OpenAi if profile.mode == kairo_core::ports::ProviderMode::Streaming => {
+            Box::new(realtime::Realtime::new(profile, key)?)
+        }
         ProviderKind::OpenAi => Box::new(openai::OpenAi::new(profile, key)?),
         ProviderKind::OpenAiCompatible => Box::new(compat::Compat::new(profile, key)?),
         ProviderKind::KairoCloud => {
@@ -46,6 +52,12 @@ pub fn build(profile: ProviderProfile, key: Option<ApiKey>) -> Result<Box<dyn Mo
             ));
         }
     })
+}
+
+/// Did the provider refuse the key itself (HTTP 401/403)? Anything else
+/// (no network, a server error) says nothing about the key.
+pub fn key_rejected(e: &Error) -> bool {
+    matches!(e, Error::Provider(m) if m.starts_with(http::KEY_REJECTED))
 }
 
 /// List the models a profile's key can use ("Test connection").

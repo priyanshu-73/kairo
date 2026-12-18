@@ -31,6 +31,22 @@ flowchart TB
     Axum --> AI
 ```
 
+## Where we are: milestones
+
+Think of building Kairo like building a robot friend, one body part at a time.
+
+| Milestone | Status | What it gave Kairo | Main tech that arrived |
+|---|---|---|---|
+| **M0** Foundation | ✅ Done | A home: the monorepo, the app shell, tray, hotkey, settings | Rust workspace, Tauri 2, Svelte 5, pnpm, GitHub Actions, OS keyring |
+| **M1** Platform layer | ✅ Done | **Eyes and hands**: see the screen, move the mouse, notice *your* hands | x11rb (X11), ashpd + PipeWire (Wayland portals), enigo, XInput2, Windows hooks |
+| **M2** Turn-mode agent | ✅ Done | A **brain**: look → decide → act, with batches and a budget | Anthropic computer use, OpenAI Responses, OpenAI-compatible (Qwen-VL, Ollama…), PNG encoder |
+| **M3** Overlay + safety | ✅ Done | A **pointing finger**: ghost pointer, circles, notes, the "OK?" countdown, kill switch | A see-through, click-through Tauri window, shown only with a compositor |
+| **M4** Voice + streaming | ✅ Done: live listening, noise reduction, local speech-to-text, speculative start, command queue, OpenAI Realtime streaming mode | **Ears and a mouth**: talk instead of type, say "stop", hear short replies | cpal, our adaptive speech detector, whisper.cpp, spd-say / Windows SAPI |
+| **M5** Accessibility tree | ✅ Done on X11, Windows and Wayland (native Wayland apps: pressed by name) | **Name tags**: "click Save" instead of guessing pixels | AT-SPI over zbus, UI Automation |
+| **M6** OSS release | ⏳ Started (.deb and Windows installer build; not signed) | Installers for everyone | Tauri bundler, NSIS, later Flatpak/AppImage and signing |
+| **M7** Kairo Cloud | ⬜ Not started | The paid plan | axum, PostgreSQL, Redis, Razorpay |
+| **M8** Team / Enterprise | ⬜ Not started | Company rules, audit log, SSO | ee/ |
+
 ---
 
 ## 1. The language of the app: Rust 🦀
@@ -72,6 +88,8 @@ Helpers we use with Rust:
 
 **Where:** `apps/desktop/ui/` (jelly badge, overlay, settings).
 
+**The overlay (M3)** is one more Tauri window: see-through, always on top, and click-through, so your clicks pass straight to the app below. It draws in SVG: the red ghost pointer, circles, boxes, arrows, labels and the countdown ring. **Imagine…** a sheet of clear plastic laid over your screen that Kairo draws on with a marker. On Linux it is only shown when a compositor is running (the program that mixes windows together), because without one a see-through window turns black.
+
 ## 4. Kairo's eyes on Linux and Windows
 
 | Tool | What it is | Kid version | Where |
@@ -102,24 +120,26 @@ Helpers we use with Rust:
 
 **Imagine…** every light switch in a dark room has a glowing name tag.
 
-**Why:** clicking "the button named Save" is more accurate and cheaper than guessing from pixels. It also tells the safety engine when you're about to click "Send". **Where:** `kairo-a11y`. On Linux it talks to AT-SPI over D-Bus with **zbus** (a pure-Rust D-Bus library, the same one the portal code uses); Windows UI Automation is next.
+**Why:** clicking "the button named Save" is more accurate and cheaper than guessing from pixels. It also tells the safety engine when you're about to click "Send". **Where:** `kairo-a11y`. On Linux it talks to AT-SPI over D-Bus with **zbus** (a pure-Rust D-Bus library, the same one the portal code uses); on Windows it uses UI Automation through Microsoft's `windows` crate, on its own thread. On Wayland, native apps don't say *where* their buttons are, so Kairo presses them through AT-SPI's own **Action** interface ("click"), like a screen reader would.
 
 ## 7. Ears and mouth: audio
 
 | Tool | What it is | Kid version |
 |---|---|---|
 | **cpal** | Records the microphone and plays sound on every OS | The microphone cable |
-| **Silero VAD** (via **ONNX Runtime / `ort`**) | A tiny AI that knows when you start and stop talking | A friend who nods when you've finished your sentence |
-| **whisper.cpp** (via `whisper-rs`) | Turns speech into text on your computer | A typist who writes down what you say |
+| **RNNoise** (via `nnnoiseless`, pure Rust) | A tiny neural network that removes fans, traffic and typing from the microphone, 10 ms at a time, before Kairo listens | Noise-cancelling headphones for Kairo's ears |
+| **Adaptive speech detector** (our own, in Rust) | Learns how loud the room is, then spots when you start and stop talking | A friend who nods when you've finished your sentence |
+| **whisper.cpp** (via `whisper-rs`) | Turns speech into text on your computer, no internet or API key needed | A typist who writes down what you say |
+| **spd-say / espeak-ng** (Linux), **SAPI** (Windows) | The computer's built-in voice, used to read Kairo's short replies | A friend reading a note out loud |
 
-**Where:** `kairo-audio` (M4).
+**Where:** `kairo-audio` (M4). **Speculative start:** during a short pause (0.24 s) Kairo already starts writing down the sentence; if you keep talking, that draft is thrown away. That saves about half a second per command. **Why whisper.cpp:** many AI keys (for example a gateway that only serves one vision model) can't turn speech into text, so Kairo does it on your computer. The model is downloaded once (190 MB for Small, the default) and checked with SHA-256.
 
 ## 8. The AI brains (bring your own key)
 
 | Provider | How Kairo talks to it | Kid version |
 |---|---|---|
 | **OpenAI**: computer-use tool | Send a screenshot, get back "click here, type this" | Sending a photo by post and waiting for a letter back |
-| **OpenAI**: Realtime API | One open WebSocket. Your voice and screen changes stream in, actions stream out. | A phone call instead of letters: much faster |
+| **OpenAI**: Realtime API (`tokio-tungstenite`) | One WebSocket stays open for the whole task: each step sends only the new screenshot and results, and the reply streams back. Old screenshots are deleted from the call so a long task doesn't pay for them again. | A phone call instead of letters: much faster |
 | **Anthropic**: Claude computer use | Screenshot in, actions out, very accurate | A careful expert answering your letters |
 | **OpenAI-compatible** (Ollama, vLLM, LM Studio, OpenRouter) | Same format as OpenAI, often on your own machine | A friend next door who speaks the same language |
 

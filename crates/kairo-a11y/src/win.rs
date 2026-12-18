@@ -29,8 +29,7 @@ use windows::Win32::UI::Accessibility::{
     TreeScope_Subtree, UIA_BoundingRectanglePropertyId, UIA_ButtonControlTypeId,
     UIA_ControlTypePropertyId, UIA_EditControlTypeId, UIA_HasKeyboardFocusPropertyId,
     UIA_IsEnabledPropertyId, UIA_IsOffscreenPropertyId, UIA_IsPasswordPropertyId,
-    UIA_ListItemControlTypeId, UIA_NamePropertyId, UIA_TextControlTypeId,
-    UIA_WindowControlTypeId,
+    UIA_ListItemControlTypeId, UIA_NamePropertyId, UIA_TextControlTypeId, UIA_WindowControlTypeId,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
 
@@ -54,7 +53,10 @@ const WAIT: Duration = Duration::from_millis(2500);
 
 enum Req {
     Snapshot(oneshot::Sender<Vec<Element>>),
-    Locate(String, oneshot::Sender<std::result::Result<Option<Rect>, String>>),
+    Locate(
+        String,
+        oneshot::Sender<std::result::Result<Option<Rect>, String>>,
+    ),
 }
 
 /// Handle to the UI Automation thread.
@@ -213,7 +215,9 @@ impl Worker {
                     Listed {
                         element: e.clone(),
                         control_type,
-                        name: find(&tree, handle).map(|n| n.name.clone()).unwrap_or_default(),
+                        name: find(&tree, handle)
+                            .map(|n| n.name.clone())
+                            .unwrap_or_default(),
                     },
                 );
             }
@@ -279,11 +283,7 @@ impl Worker {
                 [r.left, r.top, r.right - r.left, r.bottom - r.top],
             )
         };
-        uia::same(
-            (l.control_type, &l.name),
-            (now.0, &now.1, now.2, now.3),
-        )
-        .map(Some)
+        uia::same((l.control_type, &l.name), (now.0, &now.1, now.2, now.3)).map(Some)
     }
 }
 

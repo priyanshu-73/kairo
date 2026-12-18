@@ -68,6 +68,11 @@ pub trait Source: Send + Sync {
     async fn node(&self, obj: &ObjRef) -> Result<Node, String>;
     /// Where it is on screen: `[x, y, width, height]` (the toolkit's pixels).
     async fn extents(&self, obj: &ObjRef) -> Option<[i32; 4]>;
+    /// Press it through the accessibility API (its click/press action, or
+    /// focus when it has none), without the pointer.
+    async fn activate(&self, _obj: &ObjRef) -> Result<(), String> {
+        Err("pressing by id isn't supported here".into())
+    }
 }
 
 /// AT-SPI role numbers (`AtspiRole` in at-spi2-core) used here.
@@ -218,6 +223,14 @@ pub struct Snapshot {
     pub remembered: HashMap<String, Remembered>,
     /// Toolkit pixels → physical pixels (2.0 on a HiDPI screen).
     pub scale: f64,
+    /// Are positions on screen known? Not for native Wayland apps: they
+    /// report positions inside their own window, and Wayland doesn't say
+    /// where that window is. Their elements get an empty rect and are
+    /// pressed by id ([`activate`]).
+    pub placed: bool,
+    /// The front window's name ("Chat | Asha"), for Wayland where the
+    /// window system won't tell.
+    pub title: Option<String>,
 }
 
 /// Toolkit pixels → physical pixels, from the front window's width as the
@@ -320,16 +333,36 @@ struct Found {
 /// `physical_width` is the front window's width from the window system
 /// (X11), used to correct HiDPI scaling. `None` keeps the toolkit's pixels.
 pub async fn snapshot(src: &dyn Source, limits: Limits, physical_width: Option<u32>) -> Snapshot {
+    snapshot_on(src, limits, physical_width, false).await
+}
+
+/// Does a window at these extents report real screen positions? On
+/// Wayland, native apps put their own window at (0, 0) whatever its real
+/// place (X11 apps under XWayland report real positions).
+pub fn positions_known(wayland: bool, window: Option<[i32; 4]>) -> bool {
+    !wayland || window.is_some_and(|e| e[0] != 0 || e[1] != 0)
+}
+
+/// [`snapshot`], saying whether the desktop is Wayland.
+pub async fn snapshot_on(
+    src: &dyn Source,
+    limits: Limits,
+    physical_width: Option<u32>,
+    wayland: bool,
+) -> Snapshot {
     let deadline = Instant::now() + limits.budget;
     let roots = front(src, &limits, deadline).await;
-    let Some((window_obj, _, _)) = roots.iter().find(|r| !r.2) else {
+    let Some((window_obj, window_node, _)) = roots.iter().find(|r| !r.2) else {
         return Snapshot {
             scale: 1.0,
+            placed: true,
             ..Default::default()
         };
     };
     let window_extents = src.extents(window_obj).await;
     let scale = scale_from(window_extents.map_or(0, |e| e[2]), physical_width);
+    let placed = positions_known(wayland, window_extents);
+    let title = Some(window_node.name.trim().to_string()).filter(|t| !t.is_empty());
 
     // Breadth-first, one level at a time, many calls in flight.
     let mut found: Vec<Found> = Vec::new();
@@ -390,6 +423,8 @@ pub async fn snapshot(src: &dyn Source, limits: Limits, physical_width: Option<u
 
     let mut snap = Snapshot {
         scale,
+        placed,
+        title,
         ..Default::default()
     };
     for (f, ext) in found.into_iter().zip(extents) {
@@ -404,7 +439,11 @@ pub async fn snapshot(src: &dyn Source, limits: Limits, physical_width: Option<u
             id: id.clone(),
             role: describe(f.word, &f.node),
             name: short(&f.node.name),
-            rect: to_rect(ext, scale),
+            rect: if placed {
+                to_rect(ext, scale)
+            } else {
+                Rect::new(0, 0, 0, 0)
+            },
             enabled: f.node.has(state::ENABLED) || f.node.has(state::SENSITIVE),
             focused: f.node.has(state::FOCUSED),
             sensitive: f.node.role == role::PASSWORD_TEXT,
@@ -448,6 +487,23 @@ pub(crate) fn short(name: &str) -> String {
 /// changed (a new chat moved to the top, a dialog closed) can't make it
 /// click the wrong thing.
 pub async fn locate(src: &dyn Source, r: &Remembered, scale: f64) -> Result<Rect, String> {
+    still_there(src, r).await?;
+    let e = src
+        .extents(&r.obj)
+        .await
+        .filter(|e| e[2] > 0 && e[3] > 0)
+        .ok_or_else(|| "it is no longer on screen".to_string())?;
+    Ok(to_rect(e, scale))
+}
+
+/// Press a listed element by id, after checking it is still the same one.
+pub async fn activate(src: &dyn Source, r: &Remembered) -> Result<(), String> {
+    still_there(src, r).await?;
+    src.activate(&r.obj).await
+}
+
+/// Is a listed element still the same one, and showing?
+async fn still_there(src: &dyn Source, r: &Remembered) -> Result<(), String> {
     let n = src
         .node(&r.obj)
         .await
@@ -462,12 +518,7 @@ pub async fn locate(src: &dyn Source, r: &Remembered, scale: f64) -> Result<Rect
     if !n.has(state::SHOWING) {
         return Err("it is no longer showing".into());
     }
-    let e = src
-        .extents(&r.obj)
-        .await
-        .filter(|e| e[2] > 0 && e[3] > 0)
-        .ok_or_else(|| "it is no longer on screen".to_string())?;
-    Ok(to_rect(e, scale))
+    Ok(())
 }
 
 #[cfg(test)]
@@ -725,6 +776,57 @@ mod tests {
         async fn extents(&self, obj: &ObjRef) -> Option<[i32; 4]> {
             self.nodes.lock().unwrap().get(obj).map(|n| n.1)
         }
+        async fn activate(&self, obj: &ObjRef) -> Result<(), String> {
+            self.reads.lock().unwrap().push(ObjRef {
+                bus: "pressed".into(),
+                path: obj.path.clone(),
+            });
+            Ok(())
+        }
+    }
+
+    #[tokio::test]
+    async fn native_wayland_windows_list_elements_without_positions() {
+        let bus = FakeBus::chat();
+        // The chat window is at (100, 50): real positions even on Wayland (XWayland).
+        let s = snapshot_on(&bus, Limits::default(), None, true).await;
+        assert!(s.placed && s.elements.iter().all(|e| e.placed()));
+        assert_eq!(s.title.as_deref(), Some("Chat | Asha"));
+
+        // A native Wayland window says it is at (0, 0).
+        bus.nodes
+            .lock()
+            .unwrap()
+            .get_mut(&o(":1.5", "/w"))
+            .unwrap()
+            .1 = [0, 0, 800, 600];
+        let s = snapshot_on(&bus, Limits::default(), None, true).await;
+        assert!(!s.placed);
+        assert!(!s.elements.is_empty() && s.elements.iter().all(|e| !e.placed()));
+        // X11 always trusts positions.
+        assert!(
+            snapshot_on(&bus, Limits::default(), None, false)
+                .await
+                .placed
+        );
+
+        // Pressed by id, after checking it's still the same element.
+        let (id, send) = s
+            .remembered
+            .iter()
+            .find(|(_, r)| r.name == "Send")
+            .map(|(k, v)| (k.clone(), v.clone()))
+            .unwrap();
+        activate(&bus, &send).await.unwrap();
+        assert!(bus
+            .reads
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|r| r.bus == "pressed" && r.path == "/send"));
+        let mut changed = send.clone();
+        changed.name = "Delete".into();
+        assert!(activate(&bus, &changed).await.is_err(), "{id}");
     }
 
     fn rows(s: &Snapshot) -> Vec<(String, String, String)> {

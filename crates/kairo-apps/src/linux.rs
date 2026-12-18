@@ -162,11 +162,37 @@ fn spawn(cmd: &str, args: &[&str]) -> std::io::Result<()> {
     Ok(())
 }
 
-/// Launch through the desktop's own launcher (honours DBus activation, Flatpak, Snap…).
+/// The desktop-file id of the default web browser ("google-chrome.desktop").
+pub fn default_browser_id() -> Option<String> {
+    let ask = |cmd: &str, args: &[&str]| {
+        Command::new(cmd)
+            .args(args)
+            .stderr(Stdio::null())
+            .output()
+            .ok()
+            .filter(|o| o.status.success())
+            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+            .filter(|s| s.ends_with(".desktop"))
+    };
+    ask("xdg-settings", &["get", "default-web-browser"])
+        .or_else(|| ask("xdg-mime", &["query", "default", "x-scheme-handler/https"]))
+}
+
+/// Switch to the app if it already has a window, else launch it through the
+/// desktop's own launcher (honours DBus activation, Flatpak, Snap…).
 pub fn launch(app: &App) -> Result<()> {
     let Launch::DesktopFile(path, id) = &app.launch else {
         return Err(Error::Unsupported("not a desktop-file app".into()));
     };
+    // Already open: bring it to the front instead of opening another
+    // window (web apps open one more tab or window on every launch).
+    let short_id = id.trim_end_matches(".desktop");
+    if let Ok(text) = std::fs::read_to_string(path) {
+        let class = crate::focus::WindowClass::from_desktop(&text, short_id);
+        if crate::focus::focus_existing(&class) {
+            return Ok(());
+        }
+    }
     let path = path.to_string_lossy();
     if spawn("gio", &["launch", &path]).is_ok() {
         return Ok(());

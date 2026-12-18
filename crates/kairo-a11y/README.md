@@ -2,7 +2,7 @@
 
 > Reads the **labels on buttons**, so Kairo knows "that's the Save button" without guessing from pixels.
 
-**Status:** **Linux X11: working.** Kairo reads the window in front over AT-SPI and gives the AI a numbered list (`e3: list item "Asha"`). Right before a `click_element`, it checks that e3 is still Asha; if the list changed, it doesn't click and the AI looks again. It also knows **the title of the window in front** (X11 and Windows). **Wayland:** no list yet (AT-SPI can't say where things are on a Wayland screen), so pixels only. **Windows:** UI Automation is next; window title only for now. You can turn the list off in Settings ("Read buttons and labels on screen").
+**Status:** **Linux X11: working.** Kairo reads the window in front over AT-SPI and gives the AI a numbered list (`e3: list item "Asha"`). Right before a `click_element`, it checks that e3 is still Asha; if the list changed, it doesn't click and the AI looks again. It also knows **the title of the window in front** (X11 and Windows). **Wayland: working.** Apps under XWayland report real positions, as on X11. Native Wayland apps only know positions inside their own window, so their buttons are listed by name without a position, and `click_element` presses them through AT-SPI's Action interface ("click"/"press", or focus for a text field) after the same "is it still that button?" check. The window title comes from the AT-SPI window name. **Windows:** UI Automation reads the whole foreground window in one call, on its own thread, with the same rules (compiled and clippy-checked for Windows; not yet run on a real Windows PC). You can turn the list off in Settings ("Read buttons and labels on screen").
 
 ## What is this?
 
@@ -37,8 +37,9 @@ flowchart LR
 |---|---|
 | `src/lib.rs` | `tree_with()` picks the backend; reads the window title (X11, Windows); remembers the last list so `locate` can check an element again. |
 | `src/walk.rs` | The rules: find the active window, walk it breadth-first with many calls at once, skip hidden parts, never look inside password fields, stop after 2,500 objects or 1.2 seconds, number what's left. Tested with a fake bus. |
-| `src/atspi.rs` | Linux only: asks the real accessibility bus over D-Bus (zbus). Tells the desktop an assistive technology is running so Chrome, Electron and GTK 4 apps publish their buttons. |
-| *(next)* `src/uia.rs` | Windows reader using UI Automation. |
+| `src/atspi.rs` | Linux only: asks the real accessibility bus over D-Bus (zbus). Tells the desktop an assistive technology is running so Chrome, Electron and GTK 4 apps publish their buttons. Presses elements by id (`Action.DoAction`, else `Component.GrabFocus`). |
+| `src/uia.rs` | The Windows rules (pure, tested on any OS): control types → roles, skip off-screen parts and password insides, controls first, number them. |
+| `src/win.rs` | Windows only: the UI Automation thread. Reads the foreground window with one cache request, and re-reads one element live before a click. |
 
 The walk rules are adapted from [freefall](https://github.com/walidboulanouar/freefall) (MIT License, Copyright (c) 2026 Freefall contributors).
 
@@ -51,7 +52,7 @@ cargo run -p kairo-probe -- a11y      # print the window title and the element l
 
 ## Things that can go wrong
 
-- **Problem** (Linux): the list is empty or misses an app. **Why**: the app started before accessibility was turned on (Chrome and Electron apps check once, at start), it's on Wayland, or it doesn't publish a tree (some games). **Fix**: restart that app after Kairo has run once. Kairo falls back to pixels automatically.
+- **Problem** (Linux): the list is empty or misses an app. **Why**: the app started before accessibility was turned on (Chrome and Electron apps check once, at start), or it doesn't publish a tree (some games). **Fix**: restart that app after Kairo has run once. Kairo falls back to pixels automatically.
 - **Problem**: "Element e3 was not clicked: it changed". **Why**: the screen changed between the screenshot and the click (a new message moved a chat to the top). That's the check working. The AI looks again and picks again.
 - **Problem**: rectangles are off by 2× on a HiDPI screen. **Why**: the toolkit reports logical pixels. Kairo compares the window's width from X11 with the toolkit's and scales; if an app reports odd sizes, send `kairo-probe a11y` output.
 - **Note**: on GNOME, turning accessibility on is saved as the "toolkit-accessibility" setting and stays on after Kairo quits. To turn it off: `gsettings set org.gnome.desktop.interface toolkit-accessibility false`.

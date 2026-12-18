@@ -15,6 +15,8 @@ mod resolve;
 pub use resolve::{resolve, suggest};
 
 #[cfg(target_os = "linux")]
+mod focus;
+#[cfg(target_os = "linux")]
 mod linux;
 #[cfg(windows)]
 mod windows;
@@ -71,6 +73,24 @@ pub fn launch(app: &App) -> Result<()> {
     }
 }
 
+/// The user's default web browser among the installed apps (Linux: what
+/// `xdg-settings` reports; elsewhere unknown).
+pub fn default_browser(apps: &[App]) -> Option<&App> {
+    #[cfg(target_os = "linux")]
+    {
+        let id = linux::default_browser_id()?;
+        apps.iter().find(|a| {
+            matches!(&a.launch, Launch::DesktopFile(_, d)
+                if d.trim_end_matches(".desktop") == id.trim_end_matches(".desktop"))
+        })
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = apps;
+        None
+    }
+}
+
 /// The [`AppLauncher`] port for the agent loop.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct SystemLauncher;
@@ -83,11 +103,24 @@ impl AppLauncher for SystemLauncher {
             .map_err(|e| Error::Other(e.to_string()))
     }
 
+    async fn default_browser(&self) -> Option<String> {
+        tokio::task::spawn_blocking(|| default_browser(&installed()).map(|a| a.name.clone()))
+            .await
+            .ok()
+            .flatten()
+    }
+
     async fn open(&self, name: &str) -> Result<String> {
         let name = name.to_string();
         tokio::task::spawn_blocking(move || {
             let apps = installed();
-            match resolve(&apps, &name) {
+            // "browser", "the web": the one the user chose as default.
+            let found = if resolve::means_a_browser(&name) {
+                default_browser(&apps).or_else(|| resolve(&apps, &name))
+            } else {
+                resolve(&apps, &name)
+            };
+            match found {
                 Some(app) => {
                     launch(app)?;
                     Ok(app.name.clone())

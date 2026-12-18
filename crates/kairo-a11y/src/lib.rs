@@ -16,10 +16,16 @@
 //!
 //! Backends:
 //! - **Linux X11**: AT-SPI over D-Bus ([`atspi`], walk rules in [`walk`]).
-//! - **Linux Wayland**: no element list yet. AT-SPI can't say where things
-//!   are on a Wayland screen, so Kairo uses pixels there.
+//! - **Linux Wayland**: the same AT-SPI list. Apps running through XWayland
+//!   report real positions. Native Wayland apps only know positions inside
+//!   their own window, so their elements are listed without a position and
+//!   pressed by id through AT-SPI's own "click" action
+//!   ([`A11yTree::activate`]), with no pointer at all.
 //! - **Windows**: UI Automation on its own thread ([`uia`] rules, `win.rs`):
 //!   the whole foreground window is read in one call.
+//!
+//! Windows apps (Teams, Chrome, Office) publish UI Automation by default,
+//! so nothing needs switching on there.
 //!
 //! Turning the element list off ([`A11yOptions::read_elements`]) gives
 //! pixels only, like before.
@@ -62,9 +68,13 @@ pub fn default_tree() -> Box<dyn A11yTree> {
 pub fn tree_with(opts: A11yOptions) -> Box<dyn A11yTree> {
     #[cfg(target_os = "linux")]
     let x11 = x11_title::ActiveWindow::connect();
+    #[cfg(target_os = "linux")]
+    let wayland = kairo_core::platform::DisplayServer::detect()
+        == kairo_core::platform::DisplayServer::Wayland;
     Box::new(Desktop {
         #[cfg(target_os = "linux")]
-        elements: (opts.read_elements && x11.is_some()).then(linux::Elements::default),
+        elements: (opts.read_elements && (x11.is_some() || wayland))
+            .then(|| linux::Elements::new(wayland)),
         #[cfg(target_os = "linux")]
         x11,
         #[cfg(windows)]
@@ -110,12 +120,25 @@ impl A11yTree for Desktop {
 
     async fn focused_app(&self) -> Result<Option<String>> {
         #[cfg(target_os = "linux")]
-        let title = self.x11.as_ref().and_then(|w| w.title());
+        let title = self
+            .x11
+            .as_ref()
+            .and_then(|w| w.title())
+            .or_else(|| self.elements.as_ref().and_then(|e| e.title()));
         #[cfg(windows)]
         let title = win_title::foreground();
         #[cfg(not(any(target_os = "linux", windows)))]
         let title = None;
         Ok(title)
+    }
+
+    async fn activate(&self, id: &str) -> Result<bool> {
+        #[cfg(target_os = "linux")]
+        if let Some(els) = &self.elements {
+            return els.activate(id).await;
+        }
+        let _ = id;
+        Ok(false)
     }
 
     async fn locate(&self, id: &str) -> Result<Option<Rect>> {
@@ -146,13 +169,25 @@ mod linux {
     use crate::atspi::Dbus;
     use crate::walk::{self, Limits, Remembered};
 
-    #[derive(Default)]
     pub struct Elements {
         bus: OnceCell<Option<Dbus>>,
-        last: Mutex<(HashMap<String, Remembered>, f64)>,
+        /// The last list: id → object, scale, positions known.
+        last: Mutex<(HashMap<String, Remembered>, f64, bool)>,
+        /// Front window's name from the last walk.
+        title: Mutex<Option<String>>,
+        wayland: bool,
     }
 
     impl Elements {
+        pub fn new(wayland: bool) -> Self {
+            Self {
+                bus: OnceCell::new(),
+                last: Mutex::new((HashMap::new(), 1.0, true)),
+                title: Mutex::new(None),
+                wayland,
+            }
+        }
+
         async fn bus(&self) -> Option<&Dbus> {
             self.bus
                 .get_or_init(|| async {
@@ -173,21 +208,26 @@ mod linux {
                 return Vec::new();
             };
             let started = std::time::Instant::now();
-            let snap = walk::snapshot(bus, Limits::default(), window_width).await;
+            let snap = walk::snapshot_on(bus, Limits::default(), window_width, self.wayland).await;
             tracing::debug!(
                 elements = snap.elements.len(),
                 ms = started.elapsed().as_millis() as u64,
                 "read the accessibility tree"
             );
-            *self.last.lock().expect("a11y state") = (snap.remembered, snap.scale);
+            *self.last.lock().expect("a11y state") = (snap.remembered, snap.scale, snap.placed);
+            *self.title.lock().expect("a11y state") = snap.title;
             snap.elements
         }
 
         pub async fn locate(&self, id: &str) -> Result<Option<Rect>> {
-            let (remembered, scale) = {
+            let (remembered, scale, placed) = {
                 let g = self.last.lock().expect("a11y state");
-                (g.0.get(id).cloned(), g.1)
+                (g.0.get(id).cloned(), g.1, g.2)
             };
+            if !placed {
+                // No positions: it will be pressed by id (which checks it again).
+                return Ok(None);
+            }
             let (Some(r), Some(bus)) = (remembered, self.bus().await) else {
                 return Ok(None);
             };
@@ -195,6 +235,22 @@ mod linux {
                 .await
                 .map(Some)
                 .map_err(Error::Other)
+        }
+
+        /// The front window's name from the last walk.
+        pub fn title(&self) -> Option<String> {
+            self.title.lock().expect("a11y state").clone()
+        }
+
+        pub async fn activate(&self, id: &str) -> Result<bool> {
+            let remembered = self.last.lock().expect("a11y state").0.get(id).cloned();
+            let (Some(r), Some(bus)) = (remembered, self.bus().await) else {
+                return Ok(false);
+            };
+            walk::activate(bus, &r)
+                .await
+                .map(|()| true)
+                .map_err(|e| Error::Other(format!("element {id} was not pressed: {e}")))
         }
     }
 }
@@ -306,6 +362,16 @@ pub use kairo_core::ports::element_at;
 pub fn to_prompt(elements: &[Element], to_model: impl Fn(Rect) -> Rect) -> String {
     let mut out = String::new();
     for e in elements.iter().filter(|e| e.enabled) {
+        if !e.placed() {
+            out.push_str(&format!(
+                "[{}] {} {:?} (position unknown){}\n",
+                e.id,
+                e.role,
+                e.name,
+                if e.focused { " *focused*" } else { "" }
+            ));
+            continue;
+        }
         let r = to_model(e.rect);
         out.push_str(&format!(
             "[{}] {} {:?} ({},{} {}x{}){}\n",

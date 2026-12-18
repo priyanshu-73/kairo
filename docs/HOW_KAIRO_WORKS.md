@@ -17,7 +17,7 @@ sequenceDiagram
     participant Hands as kairo-input
     participant Ov as Overlay
 
-    You->>Bar: press Ctrl+Alt+K, type or say the request
+    You->>Bar: press Alt+Space, type or say the request
     Bar->>Core: submit_command
     Core->>Eyes: take a screenshot
     Core->>Labels: which buttons are on screen?

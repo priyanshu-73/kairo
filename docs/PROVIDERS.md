@@ -1,6 +1,23 @@
 # Setting up an AI provider
 
-Kairo doesn't come with an AI. You connect one you already have, with **your own key**. Open **Settings → AI provider**, add one, paste your key, and click **Test**. Kairo checks the key and lists the models you can use.
+Kairo doesn't come with an AI. You connect one you already have, with **your own key**. Pick it in setup (or **Settings → AI provider → Add an AI platform**), paste your key, and Kairo checks it with the platform before saving it. Then it lists the models you can use.
+
+**Any platform works.** Anthropic and OpenAI have their own connection. Every other platform below speaks OpenAI's format, so Kairo fills in its address for you:
+
+| Platform | Address Kairo uses | Key from |
+|---|---|---|
+| Google Gemini | `https://generativelanguage.googleapis.com/v1beta/openai` | aistudio.google.com/apikey |
+| OpenRouter | `https://openrouter.ai/api/v1` | openrouter.ai/keys |
+| Groq | `https://api.groq.com/openai/v1` | console.groq.com/keys |
+| xAI Grok | `https://api.x.ai/v1` | console.x.ai |
+| Mistral | `https://api.mistral.ai/v1` | console.mistral.ai |
+| DeepSeek (text only: can't see the screen) | `https://api.deepseek.com/v1` | platform.deepseek.com |
+| Together AI | `https://api.together.xyz/v1` | api.together.ai |
+| Fireworks | `https://api.fireworks.ai/inference/v1` | fireworks.ai |
+| Ollama · LM Studio · vLLM (on your computer) | `localhost:11434` · `:1234` · `:8000` | no key |
+| Anything else | "Other server": type its address | depends |
+
+Pick a model that can **see images** (Kairo warns you if it can't). Gemini and Qwen3-VL point on a 0–1000 grid, and Kairo switches to it by itself.
 
 | Provider | Best for | Needs a key? | Modes |
 |---|---|---|---|
@@ -23,6 +40,7 @@ Kairo doesn't come with an AI. You connect one you already have, with **your own
 - **Anthropic:** prompt caching, plus the server-side **refusal fallback** (if Claude declines, a fallback model continues in the same call) and short progress notes. Both extras are only sent to models that accept them. Older Claude 4.x models aren't supported, because they need an earlier computer-use tool version.
 - **OpenAI:** turns are chained with `previous_response_id`, which means OpenAI keeps the responses (its default storage). If a step is flagged by OpenAI's own safety checks, Kairo asks you before continuing.
 - **Local:** Kairo keeps only the newest screenshot in the conversation, to save memory and tokens.
+- **Google Gemini:** the model list hides Live-only models (such as `gemini-4-live`), which only work over Google's real-time WebSocket API and refuse normal requests. Gemini has no `/audio/transcriptions`, so cloud voice sends your recording to its chat endpoint as audio and asks for the words back. Pick `gemini-3.5-transcribe` or `gemini-transcribe-1` under Voice.
 
 ## Privacy
 

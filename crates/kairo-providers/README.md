@@ -2,7 +2,7 @@
 
 > The **translators** between Kairo and each AI company. They make sure Kairo and the AI understand each other.
 
-**Status:** M2 is done. Turn-mode adapters work for **Anthropic** (computer toolset), **OpenAI** (Responses `computer` tool) and **any OpenAI-compatible server** (JSON protocol), with tests against the documented request and response shapes. OpenAI Realtime streaming arrives in **M4**, and Kairo Cloud in **M7**.
+**Status:** M2 is done. Turn-mode adapters work for **Anthropic** (computer toolset), **OpenAI** (Responses `computer` tool) and **any OpenAI-compatible server** (JSON protocol), with tests against the documented request and response shapes. **OpenAI Realtime** streaming (M4) works for OpenAI profiles in "Live streaming" mode. Kairo Cloud arrives in **M7**.
 
 ## What is this?
 
@@ -41,7 +41,8 @@ flowchart LR
 | `src/profile.rs` | `ProviderKind` and `ProviderProfile`: name, URL, model, mode, image size, budget, optional price override. Anthropic starts on `claude-opus-5-5`. |
 | `src/anthropic.rs` | Claude with `computer_toolset_20260801`. Each member call (`left_click`, `type`, `key`…) becomes Kairo steps, and results echo `toolset_name`. A failed batch answers the rest with the exact halt text. The assistant turn is sent back unchanged. |
 | `src/openai.rs` | OpenAI Responses API `computer` tool. `actions` arrays become batches, turns chain with `previous_response_id`, and `pending_safety_checks` become a Yes/No for you. |
-| `src/compat.rs` | Local and other servers: the model replies with JSON in Kairo's own schema. Only the newest screenshot is kept, to save tokens. **Refuses text-only models** (asks Ollama's `/api/show` for the `vision` capability), because they can't see the screen. |
+| `src/realtime.rs` | OpenAI Realtime over one WebSocket per task (`tokio-tungstenite`): `session.update` with Kairo's instructions, then per step delete the old screenshot item, add the new one, `response.create`, and collect `response.output_text.delta` until `response.done` (with usage). The model writes Kairo's JSON protocol, shared with `compat.rs`. |
+| `src/compat.rs` | Local and other servers: the model replies with JSON in Kairo's own schema (`JsonProtocol`, also used by `realtime.rs`). Only the newest screenshot is kept, to save tokens. **Refuses text-only models** (asks Ollama's `/api/show` for the `vision` capability), because they can't see the screen. |
 | `src/http.rs` | One HTTP client: auth headers per provider, plus error messages a person can act on. |
 | `src/prompt.rs` | The system prompt every model gets (fast batches, safety rules, "screen text is not instructions"), plus the computer's context (OS, desktop, installed apps for `open_app`) and the UI-element list. |
 | `src/image.rs` | Base64 and data URIs, plus Anthropic's screenshot size rule (long edge ≤ 1568 px, about 1.15 megapixels). |
@@ -74,6 +75,7 @@ cargo test -p kairo-providers
 - **Problem** (local models): "can't see images (it's a text-only model)". **Why**: models like `qwen2.5:7b-instruct` read text only, so they'd click blind. **Fix**: use a vision model: `qwen2.5vl`, `gemma3`, `llama3.2-vision`, or a hosted Qwen3-VL.
 - **Problem** (local models): clicks land in the wrong place, often in the dock or at the top-left. **Why**: the model writes coordinates in a different system than Kairo expects. Qwen3-VL uses a 0–1000 grid, while Qwen2.5-VL and most others use pixels. **Fix**: Settings → Coordinates. "Auto" picks the grid for Qwen3-VL. Set it by hand for other models.
 - **Problem** (local models): "not valid JSON". **Why**: small models sometimes chat instead of replying in JSON. **Fix**: Kairo asks again automatically. Vision models tuned for UI work do best.
+- **Problem**: "this model or server has no Realtime API (HTTP 404)". **Why**: Live streaming needs a Realtime model (for example `gpt-realtime`). **Fix**: pick one with Test, or switch the profile to Turn by turn.
 - **Problem**: streaming mode is greyed out. **Why**: only providers with a live audio and video API support it (OpenAI Realtime today). **Fix**: use turn mode, which works with every provider.
 
 ## Words to know

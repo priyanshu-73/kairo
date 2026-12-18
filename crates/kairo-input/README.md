@@ -37,7 +37,7 @@ flowchart LR
 | File | What it does (one sentence) |
 |---|---|
 | `src/lib.rs` | `default_sink()` / `sink_with(options)` pick the backend. `start_watching()` starts the platform watcher. `HumanWatcher` broadcasts events. `glide()` makes smooth pointer paths. |
-| `src/enigo_sink.rs` | X11 and Windows input through `enigo`, on one worker thread so actions stay in order. The pointer glides so you can follow it. Long typing goes in 12-character chunks and glides go step by step, both checking an abort flag, so a takeover stops them within milliseconds. |
+| `src/enigo_sink.rs` | X11 and Windows input through `enigo`, on one worker thread so actions stay in order. The pointer glides so you can follow it. Long typing goes in 12-character chunks and glides go step by step, both checking an abort flag, so a takeover stops them within milliseconds. `paste` puts long text in through the clipboard (`arboard`) with Ctrl+V and then restores what you had copied. |
 | `src/portal_sink.rs` | Wayland input through the portal: absolute pointer motion per monitor, buttons, scroll, and typing by keysym. |
 | `src/keys.rs` | Key names → `enigo` keys and X keysyms (including Unicode characters). |
 | `src/watch/x11.rs` | Watches XInput2 **raw** events and ignores the XTEST devices Kairo itself uses. |

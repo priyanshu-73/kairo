@@ -23,8 +23,10 @@ pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Cm
             )));
         }
     }
+    let mut current = state.settings.lock().await;
+    let settings = settings.keep_owned(&current);
     settings.save(&state.config_dir)?;
-    *state.settings.lock().await = settings;
+    *current = settings;
     Ok(())
 }
 

@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use async_trait::async_trait;
 use enigo::{Axis, Button, Coordinate, Direction, Enigo, Keyboard, Mouse, Settings};
-use kairo_core::action::{Action, Modifier, MouseButton};
+use kairo_core::action::{Action, KeyCombo, Modifier, MouseButton};
 use kairo_core::ports::InputSink;
 use kairo_core::{Error, Result};
 use tokio::sync::oneshot;
@@ -89,6 +89,48 @@ impl InputSink for EnigoSink {
         guard.1 = true;
         r
     }
+
+    async fn paste(&self, text: &str) -> Result<bool> {
+        let text = text.to_string();
+        // Put the text on the clipboard, remembering what was there.
+        let swapped = tokio::task::spawn_blocking(move || {
+            with_clipboard(|c| {
+                let old = c.get_text().ok();
+                c.set_text(text).map(|()| old)
+            })
+        })
+        .await
+        .ok()
+        .flatten()
+        .and_then(|r| r.ok());
+        let Some(old) = swapped else {
+            return Ok(false); // no clipboard here: type it instead
+        };
+        let combo = KeyCombo::parse("ctrl+v").expect("a valid combo");
+        let pressed = self.perform(&Action::Key { combo }).await;
+        // Apps fetch pasted text a moment after the key press.
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        // Put back what you had copied (text only: a copied picture is lost).
+        let _ = tokio::task::spawn_blocking(move || {
+            with_clipboard(|c| match old {
+                Some(t) => c.set_text(t),
+                None => c.clear(),
+            })
+        })
+        .await;
+        pressed.map(|()| true)
+    }
+}
+
+/// One clipboard handle for the whole run. On X11 the clipboard's contents
+/// belong to whoever set them and vanish when that handle is dropped, so it
+/// is kept for as long as Kairo runs.
+fn with_clipboard<T>(f: impl FnOnce(&mut arboard::Clipboard) -> T) -> Option<T> {
+    static CLIP: std::sync::OnceLock<std::sync::Mutex<Option<arboard::Clipboard>>> =
+        std::sync::OnceLock::new();
+    let lock = CLIP.get_or_init(|| std::sync::Mutex::new(arboard::Clipboard::new().ok()));
+    let mut g = lock.lock().unwrap_or_else(|e| e.into_inner());
+    g.as_mut().map(f)
 }
 
 fn move_to(

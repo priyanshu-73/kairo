@@ -52,12 +52,17 @@ impl FrameEncoder for FakeEncoder {
 }
 
 #[derive(Default)]
-struct FakeInput(Mutex<Vec<Action>>);
+/// What was done, and what Kairo asked to paste (this fake can't paste).
+struct FakeInput(Mutex<Vec<Action>>, Mutex<Vec<String>>);
 #[async_trait]
 impl InputSink for FakeInput {
     async fn perform(&self, a: &Action) -> Result<()> {
         self.0.lock().unwrap().push(a.clone());
         Ok(())
+    }
+    async fn paste(&self, text: &str) -> Result<bool> {
+        self.1.lock().unwrap().push(text.to_string());
+        Ok(false)
     }
 }
 
@@ -590,9 +595,48 @@ async fn an_empty_unfinished_turn_gets_a_nudge() {
 }
 
 #[tokio::test]
+async fn talking_without_doing_anything_ends_the_task() {
+    // An answer (or a question for you) without "finished": done after two.
+    let said = |m: &str| {
+        let mut t = turn(vec![], false);
+        t.turn.message = Some(m.into());
+        t
+    };
+    let r = rig(
+        (0..10).map(|_| said("Which chat do you mean?")).collect(),
+        allow,
+        true,
+        vec![],
+    );
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert_eq!(
+        out.unwrap(),
+        AgentOutcome::Done {
+            summary: Some("Which chat do you mean?".into())
+        }
+    );
+    assert_eq!(r.seen.lock().unwrap().len(), 2);
+
+    // Nothing said and nothing done: stuck, stop after three.
+    let r = rig(
+        (0..10).map(|_| turn(vec![], false)).collect(),
+        allow,
+        true,
+        vec![],
+    );
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(
+        matches!(&out, Err(Error::Other(m)) if m.contains("without doing anything")),
+        "{out:?}"
+    );
+    assert_eq!(r.seen.lock().unwrap().len(), 3);
+}
+
+#[tokio::test]
 async fn gives_up_after_max_turns() {
     let mut r = rig(
-        (0..5).map(|_| turn(vec![click(1, 1)], false)).collect(),
+        // Different clicks each time, so this isn't "stuck", just long.
+        (0..5).map(|i| turn(vec![click(1 + i, 1)], false)).collect(),
         allow,
         true,
         vec![],
@@ -747,6 +791,69 @@ async fn finishing_right_after_acting_is_checked_first() {
 }
 
 #[tokio::test]
+async fn an_answer_with_drawings_finishes_without_another_turn() {
+    // "What does this button do?": a circle, the answer, finished. Nothing on
+    // the screen changed, so there is nothing to check: one model turn only.
+    let circle = Step::Overlay(Overlay::Annotate {
+        shape: Shape::Circle,
+        rect: Rect::new(10, 10, 20, 20),
+        element: None,
+        label: Some("This one".into()),
+        ttl_ms: 4_000,
+    });
+    let r = rig(vec![turn(vec![circle], true)], allow, true, vec![]);
+    let (out, evs) = go(&r, None, no_cancel()).await;
+    assert!(matches!(out, Ok(AgentOutcome::Done { .. })));
+    assert_eq!(r.seen.lock().unwrap().len(), 1, "no second turn");
+    assert!(r.input.0.lock().unwrap().is_empty());
+    assert!(evs
+        .iter()
+        .any(|e| matches!(e, AgentEvent::Overlay(Overlay::Annotate { .. }))));
+    assert!(evs.contains(&AgentEvent::State(State::Done)));
+}
+
+#[tokio::test]
+async fn each_look_reports_the_empty_places_in_desktop_pixels() {
+    let r = rig(vec![turn(vec![], true)], allow, true, vec![]);
+    let (_, evs) = go(&r, None, no_cancel()).await;
+    let free = evs
+        .iter()
+        .find_map(|e| match e {
+            AgentEvent::FreeSpace(f) => Some(f.clone()),
+            _ => None,
+        })
+        .expect("a FreeSpace event");
+    // The fake screen is one plain colour: all of it is free.
+    assert_eq!(free.len(), 1, "{free:?}");
+}
+
+#[test]
+fn terminals_are_recognised_by_their_title() {
+    assert!(looks_like_terminal("Terminal"));
+    assert!(looks_like_terminal("priya@laptop: ~/storybizz/kairo"));
+    assert!(looks_like_terminal("Windows PowerShell"));
+    assert!(!looks_like_terminal("Inbox - Outlook"));
+    assert!(!looks_like_terminal("Untitled Document 1 - Text Editor"));
+}
+
+#[tokio::test]
+async fn long_text_is_pasted_short_text_is_typed() {
+    let long = "Dear team, please find the weekly report attached. Thanks!".to_string();
+    let typ = |t: &str| Step::Action(Action::Type { text: t.into() });
+    let r = rig(
+        vec![turn(vec![typ("hi"), typ(&long)], false), turn(vec![], true)],
+        allow,
+        true,
+        vec![],
+    );
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(matches!(out, Ok(AgentOutcome::Done { .. })));
+    // The fake input can't paste, so both are typed; the long one asked to paste first.
+    assert_eq!(*r.input.1.lock().unwrap(), vec![long.clone()]);
+    assert_eq!(r.input.0.lock().unwrap().len(), 2);
+}
+
+#[tokio::test]
 async fn repeating_the_same_click_gets_a_nudge_then_stops() {
     let mut r = rig(
         (0..10).map(|_| turn(vec![click(30, 40)], false)).collect(),
@@ -760,12 +867,322 @@ async fn repeating_the_same_click_gets_a_nudge_then_stops() {
         matches!(&out, Err(Error::Other(m)) if m.contains("stuck")),
         "{out:?}"
     );
-    // Stops before acting a 6th time.
-    assert_eq!(r.input.0.lock().unwrap().len(), 5);
+    // Stops before acting a 3rd time (it once pressed Alt+Tab 4 times in a row).
+    assert_eq!(r.input.0.lock().unwrap().len(), 2);
     let seen = r.seen.lock().unwrap();
-    assert!(seen[3].notes.iter().any(|n| n.contains("3 times in a row")));
-    assert!(!seen[2].notes.iter().any(|n| n.contains("in a row")));
+    assert!(seen[2]
+        .notes
+        .iter()
+        .any(|n| n.contains("2 times in this task")));
+    assert!(!seen[1].notes.iter().any(|n| n.contains("in this task")));
     assert!(evs
         .iter()
         .any(|e| matches!(e, AgentEvent::Message(m) if m.contains("stuck"))));
+}
+
+#[tokio::test]
+async fn going_round_in_a_circle_is_stuck_too() {
+    // Search, click a result, search again, click again… (it once did this
+    // for two minutes in Teams).
+    let search = || {
+        turn(
+            vec![
+                click(914, 261),
+                Step::Action(Action::Type {
+                    text: "Sumit Kumar".into(),
+                }),
+            ],
+            false,
+        )
+    };
+    let pick = || turn(vec![click(648, 449)], false);
+    let mut turns = Vec::new();
+    for _ in 0..10 {
+        turns.push(search());
+        turns.push(pick());
+    }
+    let mut r = rig(turns, allow, true, vec![]);
+    r.cfg.max_turns = 40;
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(
+        matches!(&out, Err(Error::Other(m)) if m.contains("stuck")),
+        "{out:?}"
+    );
+    // A, B, A, B, then the third A stops it: 4 batches acted.
+    assert_eq!(r.seen.lock().unwrap().len(), 5);
+}
+
+#[tokio::test]
+async fn scrolling_again_and_again_is_not_being_stuck() {
+    let scroll = || {
+        Step::Action(Action::Scroll {
+            at: None,
+            dx: 0,
+            dy: 5,
+            modifiers: vec![],
+        })
+    };
+    let mut turns: Vec<_> = (0..5).map(|_| turn(vec![scroll()], false)).collect();
+    turns.push(turn(vec![], true));
+    let mut r = rig(turns, allow, true, vec![]);
+    r.cfg.max_turns = 20;
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(matches!(out, Ok(AgentOutcome::Done { .. })), "{out:?}");
+    assert_eq!(r.input.0.lock().unwrap().len(), 5);
+}
+
+/// Records, for every Enter, whether Kairo thought it had unsent typed text.
+#[derive(Default)]
+struct TypedLog(Mutex<Vec<bool>>);
+impl SafetyGate for TypedLog {
+    fn check(
+        &self,
+        a: &Action,
+        _t: Option<&Element>,
+        _f: Option<&Element>,
+        _app: Option<&str>,
+        typed: bool,
+    ) -> GateDecision {
+        if matches!(a, Action::Key { combo } if combo.to_string() == "enter") {
+            self.0.lock().unwrap().push(typed);
+        }
+        GateDecision::Allow
+    }
+}
+
+#[tokio::test]
+async fn typing_into_a_search_box_is_not_an_unsent_message() {
+    fn act(a: Action) -> Step {
+        Step::Action(a)
+    }
+    fn key(k: &str) -> Step {
+        act(Action::Key {
+            combo: crate::action::KeyCombo::parse(k).unwrap(),
+        })
+    }
+    fn typ(t: &str) -> Step {
+        act(Action::Type { text: t.into() })
+    }
+    let search = Element {
+        id: "e1".into(),
+        role: "entry".into(),
+        name: "Search (Ctrl+Alt+E)".into(),
+        rect: Rect::new(100, 10, 200, 20),
+        enabled: true,
+        focused: false,
+        sensitive: false,
+    };
+    let steps = vec![
+        // Search for the person, pick them with the keyboard…
+        click(100, 10),
+        typ("sumit"),
+        key("down"),
+        key("enter"), // 1: picks a search result → no question
+        // …then the chat's message box has focus by itself.
+        typ("hi"),
+        key("enter"), // 2: sends → must ask
+        // Search again and pick the result with the mouse (chat_row).
+        click(100, 10),
+        typ("sumit"),
+        click(100, 60),
+        typ("hi"),
+        key("enter"), // 3: sends → must ask
+    ];
+    let mut r = rig(
+        vec![turn(steps, false), turn(vec![], true)],
+        allow,
+        true,
+        vec![search, chat_row()],
+    );
+    let log = Arc::new(TypedLog::default());
+    r.deps.gate = log.clone();
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(out.is_ok());
+    assert_eq!(*log.0.lock().unwrap(), vec![false, true, true]);
+}
+
+/// Records, for every click, whether Kairo thought it might send typed text.
+#[derive(Default)]
+struct ClickLog(Mutex<Vec<bool>>);
+impl SafetyGate for ClickLog {
+    fn check(
+        &self,
+        a: &Action,
+        _t: Option<&Element>,
+        _f: Option<&Element>,
+        _app: Option<&str>,
+        typed: bool,
+    ) -> GateDecision {
+        if matches!(a, Action::Click { .. }) {
+            self.0.lock().unwrap().push(typed);
+        }
+        GateDecision::Allow
+    }
+}
+
+#[tokio::test]
+async fn without_button_names_only_clicks_after_a_real_message_may_send() {
+    fn typ(t: &str) -> Step {
+        Step::Action(Action::Type { text: t.into() })
+    }
+    let steps = vec![
+        click(100, 10),
+        typ("sumit"),
+        click(100, 60), // 1: picks a search result → not a send
+        typ("Hi Sumit, the report is ready for review."),
+        click(900, 700), // 2: may be the send icon → ask
+        typ("ok"),
+        click(900, 700), // 3: too short to tell → don't ask
+    ];
+    let mut r = rig(
+        vec![turn(steps, false), turn(vec![], true)],
+        allow,
+        true,
+        vec![],
+    );
+    let log = Arc::new(ClickLog::default());
+    r.deps.gate = log.clone();
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(out.is_ok(), "{out:?}");
+    assert_eq!(*log.0.lock().unwrap(), vec![false, false, true, false]);
+}
+
+#[tokio::test]
+async fn picking_a_suggestion_with_the_arrow_keys_is_not_sending() {
+    fn act(a: Action) -> Step {
+        Step::Action(a)
+    }
+    fn key(k: &str) -> Step {
+        act(Action::Key {
+            combo: crate::action::KeyCombo::parse(k).unwrap(),
+        })
+    }
+    fn typ(t: &str) -> Step {
+        act(Action::Type { text: t.into() })
+    }
+    // No button names known (an empty accessibility tree), as in Outlook.
+    let steps = vec![
+        click(100, 10),
+        typ("sumit"),
+        key("down"),
+        key("enter"), // 1: picks a person → no question
+        typ("hi"),
+        key("enter"), // 2: sends → must ask
+    ];
+    let mut r = rig(
+        vec![turn(steps, false), turn(vec![], true)],
+        allow,
+        true,
+        vec![],
+    );
+    let log = Arc::new(TypedLog::default());
+    r.deps.gate = log.clone();
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(out.is_ok());
+    assert_eq!(*log.0.lock().unwrap(), vec![false, true]);
+}
+
+#[test]
+fn the_same_click_and_text_with_a_new_ending_is_the_same_attempt() {
+    let typ = |t: &str| Step::Action(Action::Type { text: t.into() });
+    let key = |k: &str| {
+        Step::Action(Action::Key {
+            combo: crate::action::KeyCombo::parse(k).unwrap(),
+        })
+    };
+    let a = vec![click(10, 10), typ("sumit"), key("ctrl+enter")];
+    let b = vec![click(10, 10), typ("sumit"), key("escape")];
+    let c = vec![click(10, 10), typ("sumit kumar"), key("escape")];
+    let d = vec![click(10, 10), click(20, 20)];
+    let e = vec![click(10, 10), click(20, 20), key("escape")];
+    assert!(same_attempt(&a, &b));
+    assert!(!same_attempt(&a, &c));
+    // Without typing, the start alone isn't enough (two clicks, then something new).
+    assert!(!same_attempt(&d, &e));
+}
+
+#[test]
+fn waits_are_trimmed_because_kairo_waits_for_the_screen_anyway() {
+    let wait = |ms| Step::Action(Action::Wait { ms });
+    let batch = vec![click(1, 1), wait(2_000), click(2, 2), wait(5_000)];
+    assert_eq!(wait_ms(&batch, 1, 2_000), 1_000);
+    assert_eq!(wait_ms(&batch, 3, 5_000), 0);
+    assert_eq!(wait_ms(&batch, 1, 300), 300);
+    let only = vec![wait(5_000)];
+    assert_eq!(wait_ms(&only, 0, 5_000), 3_000);
+}
+
+#[test]
+fn search_boxes_are_known_by_their_label_not_their_place() {
+    let mut e = chat_row();
+    assert!(!is_search_field(&e));
+    e.name = "Search people and messages".into();
+    assert!(is_search_field(&e));
+    e.name = "Type a message".into();
+    e.role = "search box".into();
+    assert!(is_search_field(&e));
+}
+
+fn el(id: &str, r: Rect) -> Element {
+    Element {
+        id: id.into(),
+        role: "button".into(),
+        name: id.into(),
+        rect: r,
+        enabled: true,
+        focused: false,
+        sensitive: false,
+    }
+}
+
+/// A 1920x1080 screen sent to the model at 960x540 (half size).
+fn half() -> Scaler {
+    Scaler::new(Point::new(0, 0), Size::new(1920, 1080), Size::new(960, 540))
+}
+
+#[test]
+fn an_annotation_named_by_element_fits_it_exactly() {
+    let send = el("e3", Rect::new(1700, 990, 120, 40));
+    let r = annotation_rect(
+        Shape::Circle,
+        Rect::new(0, 0, 5, 5),
+        Some("e3"),
+        &half(),
+        &[send],
+    );
+    assert_eq!(r, Rect::new(1700, 990, 120, 40));
+}
+
+#[test]
+fn a_box_that_means_a_button_snaps_to_it() {
+    // The model's box, a little off: (848,493)-(908,513) on its picture.
+    let send = el("e3", Rect::new(1700, 990, 120, 40));
+    let r = annotation_rect(
+        Shape::Circle,
+        Rect::new(848, 493, 62, 22),
+        None,
+        &half(),
+        &[send],
+    );
+    assert_eq!(r, Rect::new(1700, 990, 120, 40));
+    // Far from any element: stays the model's box.
+    let r = annotation_rect(Shape::Circle, Rect::new(10, 10, 20, 20), None, &half(), &[]);
+    assert_eq!(r, Rect::new(20, 20, 40, 40));
+}
+
+#[test]
+fn annotations_never_leave_the_screen() {
+    // x2/y2 given as width/height: far too big, pushed past the corner.
+    let r = annotation_rect(
+        Shape::Rect,
+        Rect::new(900, 500, 950, 530),
+        None,
+        &half(),
+        &[],
+    );
+    assert!(r.x >= 0 && r.y >= 0);
+    assert!(
+        r.x + r.width as i32 <= 1920 && r.y + r.height as i32 <= 1080,
+        "{r:?}"
+    );
 }

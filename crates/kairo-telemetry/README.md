@@ -32,7 +32,7 @@ flowchart LR
 
 | File | What it does (one sentence) |
 |---|---|
-| `src/lib.rs` | `init(format)` sets up `tracing`. It reads the level from `RUST_LOG` (default `info`) and is safe to call twice. |
+| `src/lib.rs` | `init(format)` sets up `tracing`. It reads the level from `RUST_LOG` (default `info`) and is safe to call twice. `init_with_file(path)` also writes the log to a file (the desktop app uses `default_log_file()`: `~/.local/state/kairo/kairo.log`, Windows `%LOCALAPPDATA%\Kairo\kairo.log`), keeping the run before as `kairo.log.1`. |
 
 ## How to run and test it
 

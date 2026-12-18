@@ -1,40 +1,55 @@
 //! Global hotkeys that work even when Kairo isn't focused:
-//! one opens the badge's type-in panel, the other is the kill switch.
+//! one opens the badge's type-in panel (or, with voice on, hold it to talk),
+//! the other is the kill switch.
 //!
 //! Note for Wayland: some compositors (GNOME) don't let apps grab global
 //! shortcuts directly. There the user binds a system shortcut to run
 //! `kairo --toggle` instead (documented in docs/WAYLAND.md, implemented in M1).
 
+use std::time::Instant;
+
 use tauri::{AppHandle, Manager, Wry};
 use tauri_plugin_global_shortcut::{GlobalShortcutExt, Shortcut, ShortcutState};
+use tokio::sync::mpsc;
 
 use crate::state::AppState;
 use crate::windows;
 
 /// The plugin with our handler attached. Add it to the Tauri builder.
+///
+/// Key events go through one queue and are handled in order, so a quick
+/// press-and-release (a tap) is never seen as release-then-press.
 pub fn plugin() -> tauri::plugin::TauriPlugin<Wry> {
+    let (tx, mut rx) = mpsc::unbounded_channel::<(AppHandle, Shortcut, ShortcutState, Instant)>();
+    tauri::async_runtime::spawn(async move {
+        while let Some((app, shortcut, state, at)) = rx.recv().await {
+            on_key(&app, shortcut, state, at).await;
+        }
+    });
     tauri_plugin_global_shortcut::Builder::new()
-        .with_handler(|app, shortcut, event| {
-            if event.state() != ShortcutState::Pressed {
-                return;
-            }
-            let app = app.clone();
-            let pressed = *shortcut;
-            tauri::async_runtime::spawn(async move { on_pressed(app, pressed).await });
+        .with_handler(move |app, shortcut, event| {
+            let _ = tx.send((app.clone(), *shortcut, event.state(), Instant::now()));
         })
         .build()
 }
 
-async fn on_pressed(app: AppHandle, pressed: Shortcut) {
-    let (hotkey, kill) = {
+async fn on_key(app: &AppHandle, pressed: Shortcut, key: ShortcutState, at: Instant) {
+    let (hotkey, kill, voice) = {
         let state = app.state::<AppState>();
         let s = state.settings.lock().await;
-        (s.hotkey.clone(), s.kill_switch.clone())
+        (s.hotkey.clone(), s.kill_switch.clone(), s.voice_enabled)
     };
     if hotkey.parse::<Shortcut>().is_ok_and(|s| s == pressed) {
-        windows::badge::toggle(&app);
-    } else if kill.parse::<Shortcut>().is_ok_and(|s| s == pressed) {
-        crate::commands::session::stop_now(&app);
+        match (voice, key) {
+            // Voice on: hold to talk, tap to type.
+            (true, ShortcutState::Pressed) => crate::voice::press(app, at).await,
+            (true, ShortcutState::Released) => crate::voice::release(app, at),
+            (false, ShortcutState::Pressed) => windows::badge::toggle(app),
+            (false, ShortcutState::Released) => {}
+        }
+    } else if key == ShortcutState::Pressed && kill.parse::<Shortcut>().is_ok_and(|s| s == pressed)
+    {
+        crate::commands::session::stop_now(app);
     }
 }
 

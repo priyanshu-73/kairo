@@ -8,7 +8,7 @@ import { ROWS, CHORD } from './constants/keyboard';
 /**
  * "It's not about clicking faster" — a full keyboard whose keys ripple in a
  * wave when it scrolls into view, then periodically press Kairo's real
- * hotkey (Ctrl + Alt + K). Feature tiles float over the keys.
+ * hotkey (Alt + Space). Feature tiles float over the keys.
  */
 
 export function Keyboard() {

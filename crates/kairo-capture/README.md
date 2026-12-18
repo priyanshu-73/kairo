@@ -33,7 +33,7 @@ flowchart LR
 |---|---|
 | "Which monitors are there?" | A list of `Display`s: position, size, scale, primary or not |
 | "Take a picture of display #1" | A `Frame`: pixels in memory, size, and the time it was taken |
-| A `Frame` and a target size | A small PNG for the AI (`PngEncoder`) |
+| A `Frame` and a target size | A small picture for the AI (`AutoEncoder`: PNG, or JPEG when the PNG would be over 300 KB) |
 
 The pixels are **never written to disk**.
 
@@ -45,7 +45,7 @@ The pixels are **never written to disk**.
 | `src/x11_source.rs` | X11 capture: one persistent connection, monitors from RandR 1.5, and one `GetImage` per frame with **no pixel conversion** (the data is already BGRA). An all-black frame (screen asleep or locked) is retried once, then reported as an error. Portal mode is opt-in. |
 | `src/portal_source.rs` | Wayland capture: frames from the shared `kairo-portal` session. |
 | `src/xcap_source.rs` | Windows capture through the `xcap` crate. |
-| `src/encode.rs` | `PngEncoder`: shrinks a frame to the AI's size and writes a fast PNG (about 35 ms for 1080p → 720p in a release build). |
+| `src/encode.rs` | `PngEncoder`: shrinks a frame to the AI's size and writes a fast PNG (about 35 ms for 1080p → 720p in a release build). `AutoEncoder` (used by the app): the same PNG, but a busy screen (photos, video) whose PNG would be big is sent as a JPEG instead, which is several times smaller and uploads faster. |
 | `examples/x11_diag.rs` | Diagnostic that compares X11 capture methods and prints statistics only (no images). |
 
 ## How to run and test it

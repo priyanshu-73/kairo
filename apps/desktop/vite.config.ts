@@ -26,6 +26,7 @@ export default defineConfig({
         badge: resolve(ui, 'index.html'),
         overlay: resolve(ui, 'overlay.html'),
         settings: resolve(ui, 'settings.html'),
+        onboarding: resolve(ui, 'onboarding.html'),
       },
     },
   },

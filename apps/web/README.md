@@ -37,7 +37,7 @@ flowchart LR
 | `src/app/landing.css` | All landing styles and animations (beams, keyboard wave, marquees, spotlight, cube…). Respects "reduce motion". |
 | `src/components/landing/HeroBackground.tsx` | The hero's light: crisp diagonal SVG slats with a glow layer, a slow light sweep, a fading grid and film grain. |
 | `src/components/landing/HeroDemo.tsx` | The looping product demo: the command bar types, the ghost cursor acts, the overlay circles Share, the safety countdown runs, then done. |
-| `src/components/landing/Keyboard.tsx` | Keyboard whose keys ripple in, then press Kairo's hotkey (Ctrl+Alt+K). |
+| `src/components/landing/Keyboard.tsx` | Keyboard whose keys ripple in, then press Kairo's hotkey (Alt+Space). |
 | `src/components/landing/AnyApp.tsx` | Category tabs with task cards for real Linux/Windows apps, each with a tiny animated preview. |
 | `src/components/landing/AgentDemo.tsx` | Agent window that streams its steps (spinner → check), including a safety pause. |
 | `src/components/landing/Safety.tsx` | Bento grid of safety features, with a spotlight that follows your mouse. |

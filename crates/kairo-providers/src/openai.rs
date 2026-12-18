@@ -340,13 +340,14 @@ fn tools() -> Value {
         {
             "type": "function",
             "name": "kairo_annotate",
-            "description": "Draw on the user's screen to show them something (it does not click). Coordinates are screenshot pixels.",
+            "description": "Draw on the user's screen to show them something (it does not click). Coordinates are screenshot pixels. When the thing is in the Visible UI elements list, also give its id as element: the shape then fits it exactly.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "shape": { "type": "string", "enum": ["circle", "rect", "arrow", "text"] },
                     "x": { "type": "integer" }, "y": { "type": "integer" },
                     "width": { "type": "integer" }, "height": { "type": "integer" },
+                    "element": { "type": "string", "description": "Id from the Visible UI elements list, e.g. e12" },
                     "label": { "type": "string" }
                 },
                 "required": ["shape", "x", "y", "width", "height"],
@@ -477,6 +478,7 @@ fn map_function(name: &str, args: &Value) -> std::result::Result<Step, String> {
                     n("width").max(1) as u32,
                     n("height").max(1) as u32,
                 ),
+                element: args["element"].as_str().map(str::to_string),
                 label: args["label"].as_str().map(str::to_string),
                 ttl_ms: 4000,
             }))

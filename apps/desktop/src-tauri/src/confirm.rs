@@ -2,6 +2,9 @@
 //!
 //! The question appears in the badge's panel (and, from M3, as an overlay
 //! countdown). No answer before the timeout counts as **no**.
+//!
+//! While voice is on you can also answer by saying "yes" or "no" (see
+//! `voice::act_on`). Nothing is read aloud.
 
 use std::sync::atomic::Ordering;
 use std::time::Duration;
@@ -30,7 +33,12 @@ pub struct ConfirmPayload {
     pub why: String,
     /// How long the UI should count down.
     pub timeout_ms: u64,
+    /// Voice is on: you can say "yes" or "no".
+    pub by_voice: bool,
 }
+
+/// Questions you can answer by voice get at least this long.
+const VOICE_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Asks through the desktop UI.
 pub struct UiConfirmer {
@@ -52,6 +60,15 @@ impl Confirmer for UiConfirmer {
         let (tx, rx) = oneshot::channel();
         state.confirms.lock().expect("confirm map").insert(id, tx);
 
+        // Voice on (live listening, or hold-to-talk set up): you can answer
+        // "yes" or "no" out loud. The question is only shown, never spoken.
+        let by_voice =
+            crate::voice::is_listening(&self.app) || state.settings.lock().await.voice_enabled;
+        let timeout = if by_voice {
+            timeout.max(VOICE_TIMEOUT)
+        } else {
+            timeout
+        };
         crate::windows::badge::set_open(&self.app, true, true);
         let _ = self.app.emit(
             CONFIRM_EVENT,
@@ -60,6 +77,7 @@ impl Confirmer for UiConfirmer {
                 what: what.into(),
                 why: why.into(),
                 timeout_ms: timeout.as_millis() as u64,
+                by_voice,
             },
         );
         let yes = matches!(tokio::time::timeout(timeout, rx).await, Ok(Ok(true)));
@@ -78,8 +96,17 @@ pub fn answer(app: &AppHandle, id: u64, yes: bool) {
     }
 }
 
-/// Say "no" to every open question (used by the kill switch).
-pub fn decline_all(app: &AppHandle) {
+/// Is Kairo waiting for a yes or no?
+pub fn is_open(app: &AppHandle) -> bool {
+    !app.state::<AppState>()
+        .confirms
+        .lock()
+        .expect("confirm map")
+        .is_empty()
+}
+
+/// Answer every open question (normally just one) with a spoken yes or no.
+pub fn answer_all(app: &AppHandle, yes: bool) {
     let state = app.state::<AppState>();
     let open: Vec<_> = state
         .confirms
@@ -88,6 +115,11 @@ pub fn decline_all(app: &AppHandle) {
         .drain()
         .collect();
     for (_, tx) in open {
-        let _ = tx.send(false);
+        let _ = tx.send(yes);
     }
+}
+
+/// Say "no" to every open question (used by the kill switch).
+pub fn decline_all(app: &AppHandle) {
+    answer_all(app, false);
 }

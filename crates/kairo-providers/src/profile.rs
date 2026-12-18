@@ -52,12 +52,12 @@ impl ProviderKind {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CoordSpace {
-    /// Decide from the model name (Qwen3-VL → grid, others → pixels).
+    /// Decide from the model name (Qwen3-VL and Gemini → grid, others → pixels).
     #[default]
     Auto,
     /// Pixels of the screenshot it was sent.
     Pixels,
-    /// A 0–1000 grid over the screenshot (Qwen3-VL's native format).
+    /// A 0–1000 grid over the screenshot (Qwen3-VL's and Gemini's native format).
     Grid1000,
 }
 
@@ -67,7 +67,13 @@ impl CoordSpace {
         match self {
             CoordSpace::Auto => {
                 let m = model.to_ascii_lowercase().replace(['_', ' '], "-");
-                if m.contains("qwen3-vl") || m.contains("qwen3vl") || m.contains("qwen3.5-vl") {
+                // Both are trained to point on a 0–1000 grid; asked for
+                // pixels they land noticeably off.
+                if m.contains("qwen3-vl")
+                    || m.contains("qwen3vl")
+                    || m.contains("qwen3.5-vl")
+                    || m.contains("gemini")
+                {
                     CoordSpace::Grid1000
                 } else {
                     CoordSpace::Pixels
@@ -176,6 +182,10 @@ mod tests {
             CoordSpace::Grid1000
         );
         assert_eq!(CoordSpace::Auto.resolve("qwen2.5vl:7b"), CoordSpace::Pixels);
+        assert_eq!(
+            CoordSpace::Auto.resolve("models/gemini-2.5-flash"),
+            CoordSpace::Grid1000
+        );
         assert_eq!(
             CoordSpace::Pixels.resolve("Qwen/Qwen3-VL-32B-Instruct"),
             CoordSpace::Pixels

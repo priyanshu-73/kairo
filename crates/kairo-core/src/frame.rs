@@ -67,8 +67,9 @@ impl std::fmt::Debug for Frame {
 }
 
 impl Frame {
-    /// Brightness (0–255) of the pixel at (x, y). Cheap; used for change detection.
-    fn luma(&self, x: u32, y: u32) -> u8 {
+    /// Brightness (0–255) of the pixel at (x, y). Cheap; used for change detection
+    /// and for finding empty space ([`crate::space`]).
+    pub(crate) fn luma(&self, x: u32, y: u32) -> u8 {
         let i = y as usize * self.stride + x as usize * 4;
         let px = &self.data[i..i + 4];
         let (r, g, b) = match self.format {

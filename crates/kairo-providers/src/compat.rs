@@ -5,6 +5,11 @@
 //! `{"steps": [...], "message": "...", "finished": false}`.
 //! Only the newest screenshot is kept in the history to save tokens
 //! (there's no thinking to preserve here, so editing old turns is safe).
+//!
+//! **Speed:** many open models (Qwen 3 and later, Nemotron, GLM) "think out
+//! loud" before every answer, which can take longer than the answer itself.
+//! Kairo turns that off for them (`enable_thinking: false`); a server that
+//! refuses the setting gets the request again without it.
 
 use async_trait::async_trait;
 use kairo_core::action::{ModelTurn, Step};
@@ -65,18 +70,16 @@ impl ModelProvider for Compat {
             ));
         }
         self.require_vision().await?;
-        let space = self.profile.coordinates.resolve(&self.profile.model);
+        let proto = JsonProtocol::new(self.profile.coordinates.resolve(&self.profile.model));
         Ok(Box::new(CompatSession {
             http: self.http.clone(),
             model: self.profile.model.clone(),
-            space,
-            shot: None,
+            no_think: thinks_by_default(&self.profile.model),
             messages: vec![
-                json!({ "role": "system", "content": system_prompt() + &coord_rule(space) + &prompt::context_text(ctx) }),
+                json!({ "role": "system", "content": proto.system(ctx) }),
                 json!({ "role": "user", "content": format!("Task: {task}") }),
             ],
-            last_steps: 0,
-            retry_note: None,
+            proto,
         }))
     }
 
@@ -161,7 +164,7 @@ impl Compat {
 pub fn system_prompt() -> String {
     format!(
         "{}\n\nReply with ONLY one JSON object, no prose around it:\n\
-{{\"steps\": [ ...actions... ], \"message\": \"short text for the user or empty\", \"finished\": false}}\n\
+{{\"steps\": [ ...actions... ], \"message\": \"usually empty; only an answer to the user's question, or why you could not do the task\", \"finished\": false}}\n\
 Actions (coordinates are screenshot pixels):\n\
 {{\"type\":\"click\",\"at\":{{\"x\":10,\"y\":20}},\"button\":\"left\",\"count\":1}}\n\
 {{\"type\":\"move\",\"to\":{{\"x\":10,\"y\":20}}}}\n\
@@ -172,8 +175,10 @@ Actions (coordinates are screenshot pixels):\n\
 {{\"type\":\"wait\",\"ms\":500}}\n\
 {{\"type\":\"click_element\",\"id\":\"e12\"}}\n\
 {{\"type\":\"open_app\",\"name\":\"Text Editor\"}}   (opens an installed app by name: faster than clicking icons)\n\
-{{\"type\":\"annotate\",\"shape\":\"circle\",\"rect\":{{\"x\":1,\"y\":2,\"width\":30,\"height\":20}},\"label\":\"Click here\"}}\n\
-Set \"finished\": true with an empty \"steps\" list when the task is done.",
+{{\"type\":\"annotate\",\"shape\":\"circle\",\"rect\":{{\"x\":1,\"y\":2,\"width\":30,\"height\":20}},\"element\":\"e12\",\"label\":\"Click here\"}}   (rect is x, y, width, height; element is optional)\n\
+Set \"finished\": true with an empty \"steps\" list when the task is done. To answer a question, send the answer in \
+\"message\" and \"finished\": true in one reply, together with an annotate step circling where on the screen the \
+answer is (for example the view count you read): the answer is written next to that circle.",
         prompt::system_prompt()
     )
 }
@@ -227,22 +232,61 @@ fn scale_steps(steps: &mut [Step], fx: f64, fy: f64) {
 struct CompatSession {
     http: Http,
     model: String,
-    /// How this model writes coordinates.
-    space: CoordSpace,
-    /// Size of the last screenshot sent (to convert grid coordinates back).
-    shot: Option<kairo_core::geometry::Size>,
+    /// Ask the server to skip the model's thinking (see the module docs).
+    no_think: bool,
+    proto: JsonProtocol,
     messages: Vec<Value>,
-    last_steps: usize,
-    retry_note: Option<String>,
+}
+
+/// Open models that think before answering unless told not to.
+fn thinks_by_default(model: &str) -> bool {
+    let m = model.to_ascii_lowercase();
+    [
+        "qwen3", "qwen-3", "qwen4", "qwen-4", "nemotron", "glm-4.5", "glm-4.6", "glm-5",
+    ]
+    .iter()
+    .any(|k| m.contains(k))
+}
+
+/// The reply without any `<think>…</think>` part (some servers put the
+/// model's thinking in the answer, and its braces would confuse the JSON reader).
+fn without_thinking(content: &str) -> &str {
+    match content.rfind("</think>") {
+        Some(i) => &content[i + "</think>".len()..],
+        None => content,
+    }
 }
 
 #[derive(Deserialize)]
 struct Reply {
+    /// Read one by one, so one unknown step doesn't throw the whole reply away.
     #[serde(default, alias = "actions")]
-    steps: Vec<Step>,
+    steps: Vec<Value>,
     #[serde(default)]
     message: Option<String>,
     #[serde(default)]
+    finished: bool,
+}
+
+/// Read each step on its own: the good ones, and "step 2 ("hover")" for each
+/// one Kairo can't do.
+fn read_steps(raw: Vec<Value>) -> (Vec<Step>, Vec<String>) {
+    let mut steps = Vec::with_capacity(raw.len());
+    let mut bad = Vec::new();
+    for (i, v) in raw.into_iter().enumerate() {
+        let kind = v["type"].as_str().unwrap_or("?").to_string();
+        match serde_json::from_value::<Step>(v) {
+            Ok(step) => steps.push(step),
+            Err(_) => bad.push(format!("step {} (\"{kind}\")", i + 1)),
+        }
+    }
+    (steps, bad)
+}
+
+/// A [`Reply`] after its steps were read.
+struct ReadReply {
+    steps: Vec<Step>,
+    message: Option<String>,
     finished: bool,
 }
 
@@ -276,15 +320,36 @@ pub fn extract_json(text: &str) -> Option<&str> {
     None
 }
 
-#[async_trait]
-impl ProviderSession for CompatSession {
-    async fn step(&mut self, obs: Observation) -> Result<TurnResponse> {
-        // Drop older screenshots: keep only the newest one in the history.
-        for m in self.messages.iter_mut() {
-            if let Some(parts) = m["content"].as_array_mut() {
-                parts.retain(|p| p["type"] != "image_url");
-            }
+/// Kairo's JSON action protocol, shared by every transport that has no
+/// computer-use tool of its own (chat completions here, the Realtime
+/// WebSocket in [`crate::realtime`]): it writes each turn's text and reads
+/// the model's JSON reply back into steps.
+pub(crate) struct JsonProtocol {
+    /// How this model writes coordinates.
+    pub space: CoordSpace,
+    /// Size of the last screenshot sent (to convert grid coordinates back).
+    pub shot: Option<kairo_core::geometry::Size>,
+    last_steps: usize,
+    retry_note: Option<String>,
+}
+
+impl JsonProtocol {
+    pub fn new(space: CoordSpace) -> Self {
+        Self {
+            space,
+            shot: None,
+            last_steps: 0,
+            retry_note: None,
         }
+    }
+
+    /// The system prompt for this protocol (with the coordinate rule and the computer's facts).
+    pub fn system(&self, ctx: &TaskContext) -> String {
+        system_prompt() + &coord_rule(self.space) + &prompt::context_text(ctx)
+    }
+
+    /// The text that goes with one observation (the screenshot is sent beside it).
+    pub fn user_text(&mut self, obs: &Observation) -> String {
         let mut text = String::new();
         if !obs.outcomes.is_empty() {
             text.push_str("Results of your last steps:\n");
@@ -342,43 +407,35 @@ impl ProviderSession for CompatSession {
             )),
             _ => text.push_str("Here is the current screen. Reply with the JSON object."),
         }
-        let mut parts = vec![json!({ "type": "text", "text": text })];
-        if let Some(img) = &obs.screenshot {
-            parts
-                .push(json!({ "type": "image_url", "image_url": { "url": image::data_uri(img) } }));
-        }
-        self.messages
-            .push(json!({ "role": "user", "content": parts }));
+        text
+    }
 
-        let body = json!({ "model": self.model, "messages": self.messages, "temperature": 0 });
-        let resp = match self.http.post("/chat/completions", &body, &[]).await {
-            Ok(r) => r,
-            Err(e) => {
-                self.messages.pop();
-                return Err(e);
-            }
-        };
-        let content = resp
-            .pointer("/choices/0/message/content")
-            .and_then(Value::as_str)
-            .unwrap_or_default()
-            .to_string();
-        self.messages
-            .push(json!({ "role": "assistant", "content": content }));
-
-        let usage = Usage {
-            input_tokens: resp
-                .pointer("/usage/prompt_tokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-            cached_input_tokens: 0,
-            output_tokens: resp
-                .pointer("/usage/completion_tokens")
-                .and_then(Value::as_u64)
-                .unwrap_or(0),
-        };
-        let turn = match extract_json(&content).map(serde_json::from_str::<Reply>) {
-            Some(Ok(mut r)) => {
+    /// Read the model's reply. A reply that isn't valid JSON gives an empty
+    /// turn and a note asking for JSON next time.
+    pub fn parse(&mut self, content: &str) -> ModelTurn {
+        let turn = match extract_json(content).map(serde_json::from_str::<Reply>) {
+            Some(Ok(r)) => {
+                let (steps, bad) = read_steps(r.steps);
+                if !bad.is_empty() {
+                    // Counts and step types only: never what the reply says.
+                    tracing::warn!(
+                        skipped = bad.len(),
+                        kept = steps.len(),
+                        which = %bad.join(", "),
+                        "reply had steps Kairo can't read"
+                    );
+                    self.retry_note = Some(format!(
+                        "Kairo could not read {} of your last steps, so they were not done: {}. \
+                         Use only the step types and fields described above.",
+                        bad.len(),
+                        bad.join(", ")
+                    ));
+                }
+                let mut r = ReadReply {
+                    steps,
+                    message: r.message,
+                    finished: r.finished,
+                };
                 if let (CoordSpace::Grid1000, Some(sz)) = (self.space, self.shot) {
                     scale_steps(
                         &mut r.steps,
@@ -394,10 +451,16 @@ impl ProviderSession for CompatSession {
                 }
             }
             Some(Err(e)) => {
+                tracing::warn!(
+                    line = e.line(),
+                    column = e.column(),
+                    "reply was not valid JSON"
+                );
                 self.retry_note = Some(format!("Your last reply was not valid JSON for Kairo ({e}). Reply with only the JSON object."));
                 ModelTurn::default()
             }
             None => {
+                tracing::warn!("reply had no JSON object");
                 self.retry_note = Some(
                     "Your last reply had no JSON object. Reply with only the JSON object.".into(),
                 );
@@ -405,6 +468,75 @@ impl ProviderSession for CompatSession {
             }
         };
         self.last_steps = turn.steps.len();
+        turn
+    }
+}
+
+#[async_trait]
+impl ProviderSession for CompatSession {
+    async fn step(&mut self, obs: Observation) -> Result<TurnResponse> {
+        // Drop older screenshots: keep only the newest one in the history.
+        for m in self.messages.iter_mut() {
+            if let Some(parts) = m["content"].as_array_mut() {
+                parts.retain(|p| p["type"] != "image_url");
+            }
+        }
+        let text = self.proto.user_text(&obs);
+        let mut parts = vec![json!({ "type": "text", "text": text })];
+        if let Some(img) = &obs.screenshot {
+            parts
+                .push(json!({ "type": "image_url", "image_url": { "url": image::data_uri(img) } }));
+        }
+        self.messages
+            .push(json!({ "role": "user", "content": parts }));
+
+        let mut body = json!({ "model": self.model, "messages": self.messages, "temperature": 0 });
+        if self.no_think {
+            body["chat_template_kwargs"] = json!({ "enable_thinking": false });
+        }
+        let mut sent = self.http.post("/chat/completions", &body, &[]).await;
+        if let (true, Err(e)) = (self.no_think, &sent) {
+            // The server doesn't know the setting: ask again without it, and
+            // don't send it again this task.
+            let refused = e.to_string();
+            if refused.contains("(HTTP 400)") || refused.contains("(HTTP 422)") {
+                tracing::info!("server refused enable_thinking=false; sending without it");
+                self.no_think = false;
+                if let Some(b) = body.as_object_mut() {
+                    b.remove("chat_template_kwargs");
+                }
+                sent = self.http.post("/chat/completions", &body, &[]).await;
+            }
+        }
+        let resp = match sent {
+            Ok(r) => r,
+            Err(e) => {
+                self.messages.pop();
+                return Err(e);
+            }
+        };
+        let content = without_thinking(
+            resp.pointer("/choices/0/message/content")
+                .and_then(Value::as_str)
+                .unwrap_or_default(),
+        )
+        .trim()
+        .to_string();
+        self.messages
+            .push(json!({ "role": "assistant", "content": content }));
+
+        let usage = Usage {
+            input_tokens: resp
+                .pointer("/usage/prompt_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+            cached_input_tokens: 0,
+            output_tokens: resp
+                .pointer("/usage/completion_tokens")
+                .and_then(Value::as_u64)
+                .unwrap_or(0),
+        };
+        let turn = self.proto.parse(&content);
         Ok(TurnResponse { turn, usage })
     }
 }
@@ -416,13 +548,34 @@ mod tests {
     use kairo_core::geometry::Point;
 
     #[test]
+    fn thinking_models_are_told_not_to_think() {
+        assert!(thinks_by_default("qwen/qwen4-35b-a3b"));
+        assert!(thinks_by_default("Qwen/Qwen3-VL-30B-A3B"));
+        assert!(thinks_by_default("nvidia/nemotron-3.5-super-vl-120b-a12b"));
+        assert!(!thinks_by_default("gpt-4.1-mini"));
+        assert!(!thinks_by_default("qwen2.5vl:7b"));
+    }
+
+    #[test]
+    fn thinking_in_the_reply_is_skipped() {
+        let reply = "<think>maybe {\"steps\": []} or a click?</think>\n{\"steps\":[],\"message\":\"hi\",\"finished\":true}";
+        let r: Reply =
+            serde_json::from_str(extract_json(without_thinking(reply)).unwrap()).unwrap();
+        assert!(r.finished);
+        assert_eq!(r.message.as_deref(), Some("hi"));
+        assert_eq!(without_thinking("plain"), "plain");
+    }
+
+    #[test]
     fn extracts_json_from_fenced_chatty_replies() {
         let reply = "Sure! ```json\n{\"steps\":[{\"type\":\"click\",\"at\":{\"x\":5,\"y\":6}}],\"message\":\"a } in text\",\"finished\":false}\n``` hope that helps";
         let r: Reply = serde_json::from_str(extract_json(reply).unwrap()).unwrap();
-        assert_eq!(r.steps.len(), 1);
         assert_eq!(r.message.as_deref(), Some("a } in text"));
+        let (steps, bad) = read_steps(r.steps);
+        assert!(bad.is_empty());
+        assert_eq!(steps.len(), 1);
         assert!(matches!(
-            r.steps[0],
+            steps[0],
             Step::Action(Action::Click {
                 at: Some(Point { x: 5, y: 6 }),
                 ..
@@ -437,8 +590,19 @@ mod tests {
             r#"{"actions":[{"type":"annotate","shape":"circle","rect":{"x":1,"y":2,"width":3,"height":4}},{"type":"key","combo":"ctrl+s"}],"finished":true}"#,
         )
         .unwrap();
-        assert_eq!(r.steps.len(), 2);
+        assert_eq!(read_steps(r.steps).0.len(), 2);
         assert!(r.finished);
+    }
+
+    #[test]
+    fn one_unreadable_step_does_not_lose_the_others() {
+        let r: Reply = serde_json::from_str(
+            r#"{"steps":[{"type":"hover","x":1},{"type":"key","combo":"ctrl+s"}],"finished":false}"#,
+        )
+        .unwrap();
+        let (steps, bad) = read_steps(r.steps);
+        assert_eq!(steps.len(), 1);
+        assert_eq!(bad, vec!["step 1 (\"hover\")".to_string()]);
     }
 }
 
