@@ -28,10 +28,14 @@ pub const LABEL: &str = "badge";
 pub const OPEN_EVENT: &str = "badge://open";
 
 /// Size of the blob's square (logical pixels), including room to wobble.
-const BLOB: f64 = 96.0;
-/// Size of the open panel (logical pixels), blob included.
+/// Keep in step with `.cell` in `Badge.svelte`.
+const BLOB: f64 = 80.0;
+/// Width of the open panel (logical pixels), blob included.
 const PANEL_W: f64 = 500.0;
-const PANEL_H: f64 = 270.0;
+/// Height of the panel when it opens. The page then asks for what it needs
+/// (see [`fit`]): empty window space would block clicks on the app below.
+const PANEL_H: f64 = 104.0;
+const PANEL_MAX_H: f64 = 320.0;
 /// Gap from the screen edge for the default spot.
 const EDGE: f64 = 28.0;
 
@@ -70,6 +74,8 @@ struct Inner {
     anchor: Option<PhysicalPosition<i32>>,
     /// `Some` while the panel is open.
     open: Option<Layout>,
+    /// Height of the open panel (logical pixels).
+    panel_h: f64,
     /// Window and cursor positions when the current drag started.
     drag_origin: Option<(PhysicalPosition<i32>, PhysicalPosition<f64>)>,
     /// Number of the last state sent to the page.
@@ -148,13 +154,14 @@ fn frame(
     w: &WebviewWindow,
     anchor: PhysicalPosition<i32>,
     open: Option<Layout>,
+    panel_h: f64,
 ) -> (PhysicalPosition<i32>, PhysicalSize<u32>) {
     let s = scale(w);
     let blob = px(BLOB, s);
     match open {
         None => (anchor, PhysicalSize::new(blob as u32, blob as u32)),
         Some(l) => {
-            let (pw, ph) = (px(PANEL_W, s), px(PANEL_H, s));
+            let (pw, ph) = (px(PANEL_W, s), px(panel_h, s));
             let x = if l.toward_left {
                 anchor.x + blob - pw
             } else {
@@ -173,15 +180,15 @@ fn frame(
     }
 }
 
-fn apply(w: &WebviewWindow, anchor: PhysicalPosition<i32>, open: Option<Layout>) {
-    let (pos, size) = frame(w, anchor, open);
+fn apply(w: &WebviewWindow, anchor: PhysicalPosition<i32>, open: Option<Layout>, panel_h: f64) {
+    let (pos, size) = frame(w, anchor, open, panel_h);
     let _ = w.set_size(size);
     let _ = w.set_position(pos);
 }
 
 /// GTK sizes a window from what its contents ask for, and a web page asks
 /// for nothing, so GTK falls back to 200×200 and won't go smaller. Asking
-/// for 1×1 lets the badge be its real size (96×96).
+/// for 1×1 lets the badge be its real size (80×80).
 #[cfg(target_os = "linux")]
 fn allow_small(w: &WebviewWindow) {
     use gtk::prelude::{BinExt, WidgetExt};
@@ -218,13 +225,37 @@ pub fn init(app: &AppHandle) {
         g.anchor = Some(anchor);
         g.open = None;
     }
-    apply(&w, anchor, None);
+    apply(&w, anchor, None, PANEL_H);
     let _ = w.show();
 }
 
 /// Open or close the panel. `focus` puts the keyboard in the text box
 /// (don't when just showing a result, so it doesn't steal your typing).
+///
+/// Runs on the main thread, like everything that holds the badge's lock while
+/// asking the window something: the window answers only from that thread, so
+/// holding the lock anywhere else could freeze the app.
 pub fn set_open(app: &AppHandle, open: bool, focus: bool) {
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || set_open_now(&app2, open, focus));
+}
+
+/// Fold the panel away if it is open. A hidden badge stays hidden.
+pub fn fold(app: &AppHandle) {
+    let app2 = app.clone();
+    let _ = app.run_on_main_thread(move || {
+        if is_open(&app2) {
+            set_open_now(&app2, false, false);
+        }
+    });
+}
+
+fn is_open(app: &AppHandle) -> bool {
+    app.try_state::<BadgeState>()
+        .is_some_and(|s| s.inner.lock().expect("badge state").open.is_some())
+}
+
+fn set_open_now(app: &AppHandle, open: bool, focus: bool) {
     let Some(w) = window(app) else { return };
     let Some(st) = app.try_state::<BadgeState>() else {
         return;
@@ -241,6 +272,9 @@ pub fn set_open(app: &AppHandle, open: bool, focus: bool) {
             .filter(|p| p.x != 0 || p.y != 0); // Wayland reports 0,0
         let anchor = live.or(g.anchor).unwrap_or_else(|| default_anchor(&w));
         g.anchor = Some(anchor);
+        if g.open.is_none() {
+            g.panel_h = PANEL_H;
+        }
         g.open = open.then(|| layout_for(&w, anchor));
         if open {
             // An open panel must take clicks, even if Kairo is busy.
@@ -260,7 +294,7 @@ pub fn set_open(app: &AppHandle, open: bool, focus: bool) {
 
 /// Size the window for the current state and tell the page. Call with the lock held.
 fn publish(app: &AppHandle, w: &WebviewWindow, g: &mut Inner, anchor: PhysicalPosition<i32>) {
-    apply(w, anchor, g.open);
+    apply(w, anchor, g.open, g.panel_h);
     g.seq += 1;
     let layout = g.open.unwrap_or_else(|| layout_for(w, anchor));
     let _ = app.emit_to(
@@ -286,12 +320,25 @@ pub fn sync(app: &AppHandle) {
     publish(app, &w, &mut g, anchor);
 }
 
+/// The page measured its open panel: make the window just as tall.
+pub fn fit(app: &AppHandle, height: f64) {
+    let (Some(w), Some(st)) = (window(app), app.try_state::<BadgeState>()) else {
+        return;
+    };
+    let mut g = st.inner.lock().expect("badge state");
+    let height = height.clamp(BLOB, PANEL_MAX_H);
+    let (Some(anchor), Some(layout)) = (g.anchor, g.open) else {
+        return;
+    };
+    if (g.panel_h - height).abs() >= 1.0 {
+        g.panel_h = height;
+        apply(&w, anchor, Some(layout), height);
+    }
+}
+
 /// Hotkey: open the panel (and focus it), or close it if it's open.
 pub fn toggle(app: &AppHandle) {
-    let open = app
-        .try_state::<BadgeState>()
-        .map(|s| s.inner.lock().expect("badge state").open.is_some())
-        .unwrap_or(false);
+    let open = is_open(app);
     let visible = window(app)
         .and_then(|w| w.is_visible().ok())
         .unwrap_or(false);
@@ -322,7 +369,8 @@ pub fn on_moved(app: &AppHandle) {
             .try_state::<BadgeState>()
             .map(|s| s.moves.load(Ordering::Relaxed));
         if last == Some(id) {
-            moved(&app);
+            let app2 = app.clone();
+            let _ = app.run_on_main_thread(move || moved(&app2));
         }
     });
 }
@@ -348,7 +396,7 @@ fn moved(app: &AppHandle) {
                     pos.x
                 },
                 if l.toward_up {
-                    pos.y + px(PANEL_H, s) - blob
+                    pos.y + px(g.panel_h, s) - blob
                 } else {
                     pos.y
                 },

@@ -53,13 +53,8 @@ export const voice = $state<{
 
 /** Start listening. Call once per window. */
 export async function connectSession(): Promise<void> {
-  try {
-    session.state = await api.getSessionState();
-    session.queued = await api.queuedCount();
-  } catch {
-    /* not running inside Tauri (e.g. plain `vite` in a browser) */
-    return;
-  }
+  // Listen first, then ask for the current state: nothing is missed in
+  // between, and a failed question never leaves this window deaf.
   await Promise.all([
     onSessionState((p) => {
       session.state = p.state;
@@ -90,7 +85,15 @@ export async function connectSession(): Promise<void> {
     onConfirmDone((id) => {
       if (session.confirm?.id === id) session.confirm = null;
     }),
-  ]).catch(() => {});
+  ]).catch(() => {
+    /* not running inside Tauri (e.g. plain `vite` in a browser) */
+  });
+  try {
+    session.state = await api.getSessionState();
+    session.queued = await api.queuedCount();
+  } catch (e) {
+    console.warn('could not read the session state', e);
+  }
 }
 
 /** Words shown to the user for each state. */

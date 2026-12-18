@@ -5,6 +5,8 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 ## [Unreleased]
 
 - **Fixed: Kairo closed by itself right after starting (seen on Windows).** The v0.1.0 speech engine was built for the build server's processor (AVX-512), so on PCs without AVX-512 the app crashed when it loaded the local speech model. Releases are now built for any processor with AVX2 (most PCs since about 2013-2015).
+- **Fixed on Windows: the badge and the overlay didn't react to tasks.** Their pages could start before Kairo was ready and then never heard about tasks. So the type-in panel stayed open (Kairo could even type into it), and the thinking ripple, the working ring and the voice glow never showed. Windows are now created after the app's state, and the panel folds before a task starts.
+- The badge and its panel take less room: the window is only as tall as what it shows, so it no longer blocks clicks on empty space around it.
 - The landing page moved from `apps/web` to `landing/`, a standalone project (its own npm lockfile, static export to `out/`) so it can be deployed on its own. Every link to another page opens in a new tab, and GitHub links follow the default branch (`HEAD`) instead of `main`. It also has a Docker image (Node build, nginx serve; `docker compose up -d` on host port 3100, bound to 127.0.0.1 for a reverse proxy).
 
 ## [0.1.0] - 2026-12-18

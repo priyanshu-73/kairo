@@ -176,6 +176,8 @@ export const api = {
   badgeSetOpen: (open: boolean, focus: boolean) => invoke<void>('badge_set_open', { open, focus }),
   /** The window size doesn't match the panel state: ask Kairo to fix it. */
   badgeSync: () => invoke<void>('badge_sync'),
+  /** The open panel needs this much height (CSS pixels): size the window to it. */
+  badgeFit: (height: number) => invoke<void>('badge_fit', { height }),
   /** A drag starts: returns false where the system must move the window (Wayland). */
   badgeDragStart: () => invoke<boolean>('badge_drag_start'),
   /** Move the badge to follow the pointer (Rust reads the real cursor position). */

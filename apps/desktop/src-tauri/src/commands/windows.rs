@@ -16,6 +16,12 @@ pub fn badge_sync(app: AppHandle) {
     badge::sync(&app);
 }
 
+/// The open panel needs this much height (logical pixels).
+#[tauri::command]
+pub fn badge_fit(app: AppHandle, height: f64) {
+    badge::fit(&app, height);
+}
+
 /// A drag of the badge starts. `false` means the system must move it (Wayland).
 #[tauri::command]
 pub fn badge_drag_start(app: AppHandle) -> bool {

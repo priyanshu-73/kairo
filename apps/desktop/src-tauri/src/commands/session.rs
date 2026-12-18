@@ -200,6 +200,8 @@ pub async fn submit_command(
     let human = Some(state.human.subscribe());
 
     tracing::info!(provider = ?profile.kind, model = %profile.model, chars = task.chars().count(), "task started");
+    // Fold the panel first, or Kairo could click or type into its own text box.
+    crate::windows::badge::fold(&app);
     crate::windows::overlay::show(&app);
 
     // What happened in the last 30 minutes goes along, so follow-ups

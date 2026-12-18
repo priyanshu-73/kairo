@@ -89,6 +89,13 @@ pub fn run() {
             app.manage(state);
             app.manage(windows::badge::BadgeState::default());
             app.manage(voice::Voice::default());
+            // Only now create the windows (`"create": false` in tauri.conf.json).
+            // On Windows a page starts running while the windows are still being
+            // made. If the state above didn't exist yet, its first calls would
+            // fail and it would never hear about tasks: no glow, no folding.
+            for config in &app.config().app.windows {
+                tauri::WebviewWindowBuilder::from_config(app.handle(), config)?.build()?;
+            }
             voice::warm_up(app.handle());
 
             tray::create(app.handle())?;
@@ -136,6 +143,7 @@ pub fn run() {
             commands::session::download_speech_model,
             commands::windows::badge_set_open,
             commands::windows::badge_sync,
+            commands::windows::badge_fit,
             commands::windows::badge_passthrough,
             commands::windows::badge_drag_start,
             commands::windows::badge_drag_move,

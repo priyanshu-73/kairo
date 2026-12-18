@@ -14,10 +14,11 @@
     "windows": [
       {
         "label": "badge",
+        "create": false,
         "title": "Kairo",
         "url": "index.html",
-        "width": 96,
-        "height": 96,
+        "width": 80,
+        "height": 80,
         "decorations": false,
         "transparent": true,
         "alwaysOnTop": true,
@@ -28,6 +29,7 @@
       },
       {
         "label": "overlay",
+        "create": false,
         "title": "Kairo overlay",
         "url": "overlay.html",
         "decorations": false,
@@ -42,6 +44,7 @@
       },
       {
         "label": "settings",
+        "create": false,
         "title": "Kairo Settings",
         "url": "settings.html",
         "width": 760,
@@ -53,6 +56,7 @@
       },
       {
         "label": "onboarding",
+        "create": false,
         "title": "Welcome to Kairo",
         "url": "onboarding.html",
         "width": 720,

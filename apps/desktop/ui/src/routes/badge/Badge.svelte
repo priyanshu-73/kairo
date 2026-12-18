@@ -32,6 +32,7 @@
   let now = $state(Date.now());
   let input: HTMLInputElement | undefined = $state();
   let blob: HTMLDivElement | undefined = $state();
+  let panelHeight = $state(0);
   let flash = $state<'done' | 'bad' | null>(null);
 
   const busy = $derived(BUSY.includes(session.state) || session.state === 'awaiting_confirm');
@@ -77,12 +78,12 @@
     pv = (pv + (pt - p) * 0.28) * 0.72;
     p += pv;
 
-    const m = Math.min(Math.hypot(sx, sy), 0.38);
+    const m = Math.min(Math.hypot(sx, sy), 0.26);
     const a = Math.atan2(sy, sx);
     if (blob) {
       // Lag a little behind the motion, stretched along it and thinner across it.
       blob.style.transform =
-        `translate(${(-sx * 14).toFixed(2)}px, ${(-sy * 14).toFixed(2)}px) ` +
+        `translate(${(-sx * 7).toFixed(2)}px, ${(-sy * 7).toFixed(2)}px) ` +
         `rotate(${a}rad) scale(${(1 + m).toFixed(4)}, ${(1 - m * 0.55).toFixed(4)}) rotate(${-a}rad) ` +
         `scale(${(1 - p).toFixed(4)})`;
     }
@@ -196,11 +197,19 @@
       if (down) return; // mid-drag: not now
       const win = getCurrentWindow();
       const [size, scale] = await Promise.all([win.innerSize(), win.scaleFactor()]);
-      const wide = size.width / scale > 200; // blob 96, panel 500
+      const wide = size.width / scale > 200; // blob 80, panel 500
       if (wide === open) repairs = 0;
       else if (repairs++ < 3) void api.badgeSync();
     }, 300);
   }
+
+  // The window is only as tall as the panel (plus 10 px above and below, the
+  // panel's offset in the styles): empty window space would block clicks.
+  $effect(() => {
+    if (!open || !panelHeight) return;
+    ignoreMovesUntil = performance.now() + 250; // our own resize, not a drag
+    void api.badgeFit(panelHeight + 20);
+  });
 
   // ---- Panel ---------------------------------------------------------------
   const refreshModel = () =>
@@ -362,7 +371,7 @@
   </div>
 
   {#if open}
-    <div class="panel">
+    <div class="panel" bind:offsetHeight={panelHeight}>
       <form class="entry" onsubmit={submit}>
         <input
           bind:this={input}
@@ -445,7 +454,7 @@
 </div>
 
 <style>
-  /* The window is either just the blob's square (96×96) or the open panel.
+  /* The window is either just the blob's square (80×80) or the open panel.
      `.left` / `.up` say which corner the blob sits in, so the panel opens
      toward the middle of the screen. */
   .stage {
@@ -457,8 +466,8 @@
     position: absolute;
     top: 0;
     left: 0;
-    width: 96px;
-    height: 96px;
+    width: 80px;
+    height: 80px;
     display: grid;
     place-items: center;
   }
@@ -495,7 +504,7 @@
     box-shadow:
       inset 0 -6px 12px rgb(120 0 25 / 0.45),
       inset 0 4px 8px rgb(255 255 255 / 0.35),
-      0 8px 18px rgb(224 36 63 / 0.45),
+      0 3px 8px rgb(224 36 63 / 0.45),
       0 2px 4px rgb(0 0 0 / 0.35);
     border-radius: 48% 52% 50% 50% / 52% 48% 52% 48%;
     animation: wobble 5.5s ease-in-out infinite;
@@ -587,7 +596,7 @@
   .listen .halo {
     opacity: calc(0.35 + var(--level, 0) * 0.65);
     border: 3px solid rgb(255 99 99 / 0.8);
-    scale: calc(1 + var(--level, 0) * 0.35);
+    scale: calc(1 + var(--level, 0) * 0.1);
     transition:
       scale 0.08s linear,
       opacity 0.08s linear;
@@ -611,7 +620,7 @@
       inset 0 -6px 12px rgb(120 60 0 / 0.4),
       inset 0 4px 8px rgb(255 255 255 / 0.35),
       0 0 0 6px rgb(255 181 71 / 0.25),
-      0 8px 18px rgb(224 138 18 / 0.5);
+      0 3px 8px rgb(224 138 18 / 0.5);
     animation-duration: 0.9s;
   }
   .flash-done .body {
@@ -628,7 +637,7 @@
       opacity: 0.9;
     }
     to {
-      transform: scale(1.35);
+      transform: scale(1.1);
       opacity: 0;
     }
   }
@@ -659,8 +668,8 @@
   /* ---- The panel ---- */
   .panel {
     position: absolute;
-    top: 18px;
-    left: 88px;
+    top: 10px;
+    left: 76px;
     right: 6px;
     display: flex;
     flex-direction: column;
@@ -670,12 +679,12 @@
   }
   .left .panel {
     left: 6px;
-    right: 88px;
+    right: 76px;
     transform-origin: top right;
   }
   .up .panel {
     top: auto;
-    bottom: 18px;
+    bottom: 10px;
     flex-direction: column-reverse;
     transform-origin: bottom left;
   }
@@ -697,7 +706,7 @@
     background: rgb(15 13 14 / 0.95);
     border: 1px solid var(--border);
     border-radius: 30px;
-    box-shadow: 0 12px 34px rgb(0 0 0 / 0.45);
+    box-shadow: 0 3px 8px rgb(0 0 0 / 0.4);
   }
   .entry input {
     border: none;
@@ -722,7 +731,7 @@
     border-radius: 16px;
     background: rgb(15 13 14 / 0.95);
     border: 1px solid var(--border);
-    box-shadow: 0 8px 24px rgb(0 0 0 / 0.35);
+    box-shadow: 0 3px 8px rgb(0 0 0 / 0.35);
   }
   .note {
     font-size: var(--fs-sm);
