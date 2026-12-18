@@ -16,7 +16,7 @@ Instead of remembering every friend's number, you press their name in your **pho
 
 ```mermaid
 flowchart LR
-    Web[apps/web] --> C[api-client<br/>KairoApi]
+    Web[M7: Cloud dashboard] --> C[api-client<br/>KairoApi]
     C -- "GET /healthz" --> API[services/api]
     Spec[schemas/openapi.yaml] -. "M7: generates" .-> C
 ```

@@ -17,7 +17,7 @@ SECTIONS=(
 
 # Every direct child of these folders is a "module".
 MODULE_PARENTS=(crates services packages apps)
-EXTRA_MODULES=(ee apps/desktop/src-tauri apps/desktop/ui)
+EXTRA_MODULES=(ee apps/desktop/src-tauri apps/desktop/ui landing)
 
 fail=0
 check() {

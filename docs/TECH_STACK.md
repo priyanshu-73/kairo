@@ -171,7 +171,7 @@ Helpers we use with Rust:
 | **Redis** | A super-fast in-memory store | A sticky-note board for quick counts (rate limits) | `services/gateway` (M7) |
 | **Razorpay** | Indian payment company: cards, UPI, net-banking, subscriptions | The cash register | `services/billing` |
 | **HMAC-SHA256** | A keyed fingerprint used to prove a message came from Razorpay | A secret stamp on every real banknote | `services/billing/src/razorpay.rs` |
-| **Next.js + React** | Framework for websites | The shop window | `apps/web` |
+| **Next.js + React** | Framework for websites | The shop window | `landing/` |
 | **OpenTelemetry** | Standard way to send traces and metrics | A fitness tracker for servers | services (M7) |
 
 ## 12. Building, shipping and checking

@@ -4,6 +4,8 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+- The landing page moved from `apps/web` to `landing/`, a standalone project (its own npm lockfile, static export to `out/`) so it can be deployed on its own. Every link to another page opens in a new tab, and GitHub links follow the default branch (`HEAD`) instead of `main`. It also has a Docker image (Node build, nginx serve; `docker compose up -d` on host port 3100, bound to 127.0.0.1 for a reverse proxy).
+
 ## [0.1.0] - 2026-12-18
 
 First public release. Notes for users: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
