@@ -70,6 +70,12 @@ jobs:
         if: runner.os == 'Windows'
         shell: bash
         run: |
-          grep -H '^CMAKE_C.*_FLAGS_RELEASE:' target/release/build/whisper-rs-sys-*/out/build/CMakeCache.txt
-          grep -q '^CMAKE_C_FLAGS_RELEASE:.*/O2' target/release/build/whisper-rs-sys-*/out/build/CMakeCache.txt
-          grep -q '^CMAKE_CXX_FLAGS_RELEASE:.*/O2' target/release/build/whisper-rs-sys-*/out/build/CMakeCache.txt
+          # Search for the file: where Cargo puts it depends on the Cargo version.
+          cache=$(find target/release/build -path '*whisper-rs-sys*' -name CMakeCache.txt -print -quit)
+          if [ -z "$cache" ]; then
+            echo "::error::CMakeCache.txt of whisper-rs-sys not found"
+            exit 1
+          fi
+          grep -H '^CMAKE_C.*_FLAGS_RELEASE:' "$cache"
+          grep -q '^CMAKE_C_FLAGS_RELEASE:.*/O2' "$cache"
+          grep -q '^CMAKE_CXX_FLAGS_RELEASE:.*/O2' "$cache"

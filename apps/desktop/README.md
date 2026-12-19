@@ -87,6 +87,15 @@ pnpm --filter @kairo/desktop typecheck     # check the UI types
 pnpm --filter @kairo/desktop tauri build   # make the installer (.deb on Linux, .exe on Windows)
 ```
 
+**On Windows**, use the script instead of a plain `tauri build`. It uses the release settings (without them voice is very slow) and says which tools are missing:
+
+```powershell
+.\scripts\build-windows.ps1              # build and start Kairo
+.\scripts\build-windows.ps1 -Installer   # build the setup .exe
+```
+
+Quit any running Kairo first. This build uses the same settings, keys and speech model as an installed Kairo.
+
 ## Things that can go wrong
 
 - **Problem**: `webkit2gtk-4.1 not found` while building. **Why**: missing Linux system packages. **Fix**: install the packages above.
