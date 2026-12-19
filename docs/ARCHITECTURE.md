@@ -7,7 +7,7 @@ flowchart TB
     subgraph apps
         desktop[apps/desktop<br/>Tauri: src-tauri + ui]
     end
-    web[landing/<br/>Next.js static site<br/>deployed on its own]
+    web[website<br/>Next.js static site<br/>kept outside this repo]
     subgraph crates["crates/ (Apache-2.0)"]
         core[kairo-core<br/>actions · session · ports · budget]
         capture[kairo-capture]

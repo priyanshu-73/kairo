@@ -27,7 +27,7 @@ First public release. Notes for users: [docs/releases/v0.1.0.md](docs/releases/v
 - **Voice listens for English and Hindi by default** (Settings → Voice), on Linux and Windows, instead of guessing among about 100 languages. An empty setting from an older version now means this too; type `auto` for any language.
 - Releases now have two installers: `.exe` for Windows and `.deb` for Ubuntu, Debian and similar. The `.msi`, `.rpm` and AppImage are no longer built.
 - The badge and its panel take less room: the window is only as tall as what it shows, so it no longer blocks clicks on empty space around it.
-- The landing page moved from `apps/web` to `landing/`, a standalone project (its own npm lockfile, static export to `out/`) so it can be deployed on its own. Every link to another page opens in a new tab, and GitHub links follow the default branch (`HEAD`) instead of `main`. It also has a Docker image (Node build, nginx serve; `docker compose up -d` on host port 3100, bound to 127.0.0.1 for a reverse proxy).
+- The landing page (`apps/web`) is no longer part of this repository. It is a separate project with its own copy of the design tokens, so it can be deployed on its own.
 - Release builds for Linux now run on Ubuntu 24.04: the PipeWire library needs libpipewire 0.3.65+, which Ubuntu 22.04 doesn't have. The Linux package needs Ubuntu 24.04+ or Debian 13+.
 
 - Setup: a **How to set up** guide for the chosen AI, with a button that opens its key page (only known key pages can be opened).

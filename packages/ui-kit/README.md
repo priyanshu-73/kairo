@@ -14,7 +14,7 @@ Imagine a family painting a house together. If everyone mixed their own purple, 
 
 ```mermaid
 flowchart LR
-    UK[ui-kit<br/>tokens.css + index.ts] -. "copied into" .-> Web[landing/<br/>own copy of tokens.css]
+    UK[ui-kit<br/>tokens.css + index.ts] -. "copied into" .-> Web[website, outside this repo<br/>own copy of tokens.css]
     UK -. "M3: overlay drawing colours" .-> Desktop[apps/desktop]
 ```
 

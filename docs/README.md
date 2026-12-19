@@ -44,7 +44,6 @@ The template lives at [templates/MODULE_README.md](templates/MODULE_README.md). 
 | [kairo-telemetry](../crates/kairo-telemetry/README.md) | the diary that never writes secrets |
 | [kairo-probe](../crates/kairo-probe/README.md) | the reflex hammer |
 | [apps/desktop](../apps/desktop/README.md) | the puppet show |
-| [landing](../landing/README.md) | the shop window (website, deployed on its own) |
 | [services/api](../services/api/README.md) | the front desk |
 | [services/gateway](../services/gateway/README.md) | the ticket counter |
 | [services/billing](../services/billing/README.md) | the piggy bank |
