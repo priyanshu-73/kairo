@@ -242,24 +242,28 @@ fn open_mic() -> Result<Mic, kairo_audio::AudioError> {
 
 /// At startup, load and warm up the local speech model in the background
 /// (if voice uses it and it is downloaded), so the first sentence you say is
-/// as quick as the rest.
+/// as quick as the rest. Says so if the model is missing or doesn't load.
 pub fn warm_up(app: &AppHandle) {
     let app = app.clone();
     tauri::async_runtime::spawn(async move {
         let model = {
             let state = app.state::<AppState>();
             let s = state.settings.lock().await;
-            (s.voice_enabled && s.voice_engine == "local").then(|| s.voice_local_model.clone())
+            // During first-run setup its own Voice page offers the download.
+            (s.onboarded && s.voice_enabled && s.voice_engine == "local")
+                .then(|| s.voice_local_model.clone())
         };
         let Some(model) = model else { return };
-        let downloaded = kairo_audio::stt::model(&model)
-            .and_then(|m| crate::speech_model::path(&app, m).ok())
-            .is_some_and(|p| p.is_file());
-        if downloaded {
-            let _ = tauri::async_runtime::spawn_blocking(move || {
-                crate::speech_model::load(&app, &model)
-            })
-            .await;
+        let started = Instant::now();
+        let a = app.clone();
+        let loaded =
+            tauri::async_runtime::spawn_blocking(move || crate::speech_model::load(&a, &model))
+                .await
+                .unwrap_or_else(|e| Err(e.to_string()));
+        if let Err(why) = loaded {
+            // Give the badge's page a moment to load, or it misses the message.
+            tokio::time::sleep(Duration::from_millis(1500).saturating_sub(started.elapsed())).await;
+            show_problem(&app, why);
         }
     });
 }
@@ -423,7 +427,12 @@ fn begin(
     Some((id, finish, cancel))
 }
 
-fn setup_failed(app: &AppHandle, why: String) {
+/// Open the panel (without taking the keyboard) and say what went wrong. A
+/// plain [`tell`] is easy to miss: with the panel shut and no task running,
+/// nothing shows it.
+fn show_problem(app: &AppHandle, why: impl Into<String>) {
+    let why = why.into();
+    tracing::warn!(error = %why, "voice problem");
     crate::windows::badge::set_open(app, true, false);
     tell(app, why);
 }
@@ -438,7 +447,7 @@ pub async fn press(app: &AppHandle, at: Instant) {
     }
     let setup = match setup(app).await {
         Ok(s) => s,
-        Err(why) => return setup_failed(app, why),
+        Err(why) => return show_problem(app, why),
     };
     if setup.live {
         start_live(app, setup.stt);
@@ -562,13 +571,13 @@ fn spawn_single(
                     clear(&app, id);
                     emit(&app, VoiceState::Idle);
                     tracing::warn!(error = %why, "microphone");
-                    setup_failed(&app, format!("Microphone: {why}"));
+                    show_problem(&app, format!("Microphone: {why}"));
                 }
                 Recording::Nothing { announced } => {
                     clear(&app, id);
                     emit(&app, VoiceState::Idle);
                     if announced {
-                        tell(
+                        show_problem(
                             &app,
                             "I didn't hear anything. Hold the shortcut while you talk.",
                         );
@@ -586,7 +595,7 @@ fn spawn_single(
                             return;
                         }
                         match text {
-                            Ok(text) if text.is_empty() => tell(
+                            Ok(text) if text.is_empty() => show_problem(
                                 &app,
                                 "I didn't catch that. Try again a little closer to the microphone.",
                             ),
@@ -599,7 +608,7 @@ fn spawn_single(
                                 );
                                 act_on(&app, text, false, level).await;
                             }
-                            Err(e) => setup_failed(
+                            Err(e) => show_problem(
                                 &app,
                                 format!("Couldn't turn your voice into text: {e}"),
                             ),
@@ -953,8 +962,12 @@ async fn act_on(app: &AppHandle, text: String, live: bool, level: Option<f32>) {
     emit(app, VoiceState::Heard { text: text.clone() });
     let state = app.state::<AppState>();
     if let Err(e) = crate::commands::session::submit_command(app.clone(), state, text).await {
-        // Live: say why in the badge's note, without opening the panel.
-        tell(app, e.to_string());
+        if live {
+            // Live: say why in the badge's note, without opening the panel.
+            tell(app, e.to_string());
+        } else {
+            show_problem(app, e.to_string());
+        }
     }
 }
 

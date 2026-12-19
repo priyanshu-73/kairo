@@ -1,6 +1,6 @@
 # packaging/
 
-Recipes for the installers Kairo ships. Most installers are produced by `tauri build` (see `apps/desktop/src-tauri/tauri.conf.json`: `.deb`, `.rpm`, AppImage, MSI, NSIS). This folder holds the ones Tauri doesn't make. They're added in M6:
+Recipes for the installers Kairo ships. Most installers are produced by `tauri build` (see `apps/desktop/src-tauri/tauri.conf.json`: `.deb` for Linux, NSIS `.exe` for Windows). This folder holds the ones Tauri doesn't make. They're added in M6:
 
 | Format | File (M6) | Notes |
 |---|---|---|

@@ -13,13 +13,14 @@ follow along or come back later.
 
 | System | File | How |
 |---|---|---|
-| Ubuntu 24.04+ / Debian 13 | `Kairo_<version>_amd64.deb` | `sudo dpkg -i Kairo_*.deb` |
-| Fedora / openSUSE | `Kairo-<version>.x86_64.rpm` | `sudo rpm -i Kairo-*.rpm` |
-| Any Linux | `Kairo_<version>_amd64.AppImage` | `chmod +x Kairo_*.AppImage` and run it |
-| Windows | `Kairo_<version>_x64-setup.exe` or `.msi` | Double-click it |
+| Ubuntu 24.04+ / Debian 13 | `Kairo_<version>_amd64.deb` | `sudo apt install ./Kairo_*.deb` |
+| Windows 10 / 11 | `Kairo_<version>_x64-setup.exe` | Double-click it |
 
 Download the files from the project's GitHub **Releases** page. Then start
 **Kairo** from your app menu.
+
+Windows may show a warning because Kairo isn't signed with a certificate yet:
+[what it means and what to do](../README.md#windows-shows-a-warning).
 
 ## 2. Pick your AI (the "AI" step)
 

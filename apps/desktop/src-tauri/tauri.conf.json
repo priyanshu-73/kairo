@@ -75,9 +75,6 @@
     "active": true,
     "targets": [
       "deb",
-      "rpm",
-      "appimage",
-      "msi",
       "nsis"
     ],
     "category": "Productivity",

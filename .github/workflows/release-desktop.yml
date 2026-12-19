@@ -21,18 +21,27 @@ jobs:
         include:
           # 24.04, not 22.04: the PipeWire crate (Wayland screen capture) needs
           # libpipewire 0.3.65 or newer, and 22.04 ships 0.3.48. So the Linux
-          # packages need Ubuntu 24.04+, Debian 13+, Fedora 40+ (glibc 2.39).
+          # package needs Ubuntu 24.04+ or Debian 13+ (glibc 2.39).
           - os: ubuntu-24.04
           - os: windows-latest
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: dtolnay/rust-toolchain@stable
+      # On Windows the Rust `cmake` crate replaces CMake's release flags and
+      # leaves out /O2, so whisper.cpp was built unoptimized: 35-87 s to
+      # understand a 3 s command. whisper-rs-sys passes CMAKE_* on to CMake.
+      - name: Optimize whisper.cpp (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          echo "CMAKE_C_FLAGS_RELEASE=/MD /O2 /Ob2 /DNDEBUG" >> "$GITHUB_ENV"
+          echo "CMAKE_CXX_FLAGS_RELEASE=/MD /O2 /Ob2 /DNDEBUG /EHsc" >> "$GITHUB_ENV"
       - uses: Swatinem/rust-cache@v2
         with:
-          # Cargo doesn't notice when GGML_NATIVE changes, so never reuse a
-          # whisper.cpp that was built without it.
-          key: ggml-portable
+          # Cargo doesn't notice when GGML_NATIVE or the flags above change, so
+          # never reuse a whisper.cpp that was built without them.
+          key: ggml-portable-o2
       - name: Linux system packages
         if: runner.os == 'Linux'
         run: |
@@ -57,3 +66,10 @@ jobs:
           tagName: ${{ github.ref_name }}
           releaseName: Kairo ${{ github.ref_name }}
           releaseDraft: true
+      - name: Check that whisper.cpp was optimized (Windows)
+        if: runner.os == 'Windows'
+        shell: bash
+        run: |
+          grep -H '^CMAKE_C.*_FLAGS_RELEASE:' target/release/build/whisper-rs-sys-*/out/build/CMakeCache.txt
+          grep -q '^CMAKE_C_FLAGS_RELEASE:.*/O2' target/release/build/whisper-rs-sys-*/out/build/CMakeCache.txt
+          grep -q '^CMAKE_CXX_FLAGS_RELEASE:.*/O2' target/release/build/whisper-rs-sys-*/out/build/CMakeCache.txt

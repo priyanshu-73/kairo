@@ -6,6 +6,9 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 - **Fixed: Kairo closed by itself right after starting (seen on Windows).** The v0.1.0 speech engine was built for the build server's processor (AVX-512), so on PCs without AVX-512 the app crashed when it loaded the local speech model. Releases are now built for any processor with AVX2 (most PCs since about 2013-2015).
 - **Fixed on Windows: the badge and the overlay didn't react to tasks.** Their pages could start before Kairo was ready and then never heard about tasks. So the type-in panel stayed open (Kairo could even type into it), and the thinking ripple, the working ring and the voice glow never showed. Windows are now created after the app's state, and the panel folds before a task starts.
+- **Fixed on Windows: voice took a minute or more to understand a short command.** The speech engine was built without compiler optimizations.
+- **Kairo now says what went wrong.** A failed task (for example, the AI service is down) shows the reason in the badge's panel instead of only in the log, and Kairo tells you at startup if voice is on but its speech model is missing or can't be loaded.
+- Releases now have two installers: `.exe` for Windows and `.deb` for Ubuntu, Debian and similar. The `.msi`, `.rpm` and AppImage are no longer built.
 - The badge and its panel take less room: the window is only as tall as what it shows, so it no longer blocks clicks on empty space around it.
 - The landing page moved from `apps/web` to `landing/`, a standalone project (its own npm lockfile, static export to `out/`) so it can be deployed on its own. Every link to another page opens in a new tab, and GitHub links follow the default branch (`HEAD`) instead of `main`. It also has a Docker image (Node build, nginx serve; `docker compose up -d` on host port 3100, bound to 127.0.0.1 for a reverse proxy).
 
@@ -13,7 +16,7 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 First public release. Notes for users: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
 
-- Release builds for Linux now run on Ubuntu 24.04: the PipeWire library needs libpipewire 0.3.65+, which Ubuntu 22.04 doesn't have. Linux packages need Ubuntu 24.04+, Debian 13+ or Fedora 40+.
+- Release builds for Linux now run on Ubuntu 24.04: the PipeWire library needs libpipewire 0.3.65+, which Ubuntu 22.04 doesn't have. The Linux package needs Ubuntu 24.04+ or Debian 13+.
 
 - Setup: a **How to set up** guide for the chosen AI, with a button that opens its key page (only known key pages can be opened).
 - Setup: **NVIDIA** is a built-in platform (`https://integrate.api.nvidia.com/v1`, key from build.nvidia.com/settings/api-keys) with the tested model `qwen/qwen4-35b-a3b` filled in and offered as "Recommended".

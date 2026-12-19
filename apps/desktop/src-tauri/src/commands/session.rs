@@ -322,7 +322,9 @@ pub async fn submit_command(
                 false
             }
             Err(e) => {
-                tracing::warn!(error = %e, "task failed"); // the agent already told the user
+                tracing::warn!(error = %e, "task failed");
+                // The badge opens its panel to show this.
+                say(&app, format!("Stopped: {e}"));
                 true
             }
         };

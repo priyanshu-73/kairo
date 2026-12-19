@@ -84,7 +84,7 @@ sudo apt install libwebkit2gtk-4.1-dev libgtk-3-dev libayatana-appindicator3-dev
 pnpm install
 pnpm --filter @kairo/desktop tauri dev     # or: just desktop
 pnpm --filter @kairo/desktop typecheck     # check the UI types
-pnpm --filter @kairo/desktop tauri build   # make installers (.deb, .rpm, AppImage / .msi, .exe)
+pnpm --filter @kairo/desktop tauri build   # make the installer (.deb on Linux, .exe on Windows)
 ```
 
 ## Things that can go wrong
