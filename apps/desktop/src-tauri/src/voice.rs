@@ -48,6 +48,9 @@ const TAIL: Duration = Duration::from_millis(300);
 /// Live listening ends after this long without speech.
 const LIVE_IDLE: Duration = Duration::from_secs(180);
 
+/// Shown when you try to talk while voice is switched off.
+const VOICE_OFF: &str = "Talk to Kairo is off. Turn it on in Settings → Voice.";
+
 /// What the voice input is doing.
 #[derive(Debug, Clone, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
@@ -125,8 +128,10 @@ enum Stt {
     Local {
         model: String,
         language: Option<String>,
-        /// The languages you speak; speech in any other is ignored.
-        allowed: Vec<String>,
+        /// The languages you speak, when there are several.
+        spoken: Vec<String>,
+        /// Ignore speech in any other language.
+        only_spoken: bool,
     },
     /// A provider's `/audio/transcriptions` API.
     Provider {
@@ -271,7 +276,10 @@ pub fn warm_up(app: &AppHandle) {
 async fn setup(app: &AppHandle) -> Result<Setup, String> {
     let state = app.state::<AppState>();
     let s = state.settings.lock().await;
-    let language = kairo_audio::stt::whisper_language(&s.voice_language);
+    if !s.voice_enabled {
+        return Err(VOICE_OFF.into());
+    }
+    let language = kairo_audio::stt::whisper_language(s.spoken_languages());
     let live = s.voice_mode != "hold";
     DENOISE.store(s.noise_reduction, Ordering::Relaxed);
     NEAR.store(s.voice_near_only, Ordering::Relaxed);
@@ -292,14 +300,11 @@ async fn setup(app: &AppHandle) -> Result<Setup, String> {
             stt: Stt::Local {
                 model,
                 language,
-                // Only live listening filters by language: with hold to
-                // talk it is always you (Whisper once took a short command
-                // for Spanish).
-                allowed: if live {
-                    kairo_audio::stt::whisper_languages(&s.voice_language)
-                } else {
-                    Vec::new()
-                },
+                spoken: kairo_audio::stt::whisper_languages(s.spoken_languages()),
+                // Only live listening ignores other languages: with hold to
+                // talk it is always you, so the likeliest of yours is used
+                // (Whisper once took a short command for Spanish).
+                only_spoken: live,
             },
             live,
         });
@@ -365,16 +370,18 @@ async fn transcribe_now(app: &AppHandle, stt: &Stt, samples: Vec<f32>) -> Result
         Stt::Local {
             model,
             language,
-            allowed,
+            spoken,
+            only_spoken,
         } => {
             let app = app.clone();
             let model = model.clone();
             let language = language.clone();
-            let allowed = allowed.clone();
+            let spoken = spoken.clone();
+            let only_spoken = *only_spoken;
             tauri::async_runtime::spawn_blocking(move || {
                 let whisper = crate::speech_model::load(&app, &model)?;
                 whisper
-                    .transcribe_among(&samples, language.as_deref(), &allowed)
+                    .transcribe_among(&samples, language.as_deref(), &spoken, only_spoken)
                     .map_err(|e| e.to_string())
             })
             .await
@@ -485,6 +492,23 @@ pub fn release(app: &AppHandle, at: Instant) {
         crate::windows::badge::toggle(app);
     } else {
         active.finish.store(true, Ordering::Relaxed);
+    }
+}
+
+/// When the open shortcut went down while voice is off.
+static OFF_PRESSED: Mutex<Option<Instant>> = Mutex::new(None);
+
+/// The open shortcut went down while voice is off.
+pub fn press_while_off(at: Instant) {
+    *OFF_PRESSED.lock().unwrap_or_else(|e| e.into_inner()) = Some(at);
+}
+
+/// The open shortcut came up while voice is off. Holding it means you were
+/// talking: say why nothing was heard.
+pub fn release_while_off(app: &AppHandle, at: Instant) {
+    let pressed = OFF_PRESSED.lock().unwrap_or_else(|e| e.into_inner()).take();
+    if pressed.is_some_and(|p| at.saturating_duration_since(p) >= TAP) {
+        show_problem(app, VOICE_OFF);
     }
 }
 

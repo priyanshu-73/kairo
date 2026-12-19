@@ -29,9 +29,10 @@ if ($missing) {
     exit 1
 }
 
-# Windows can't replace the program while it is running.
+# Windows can't replace this build while it is running. (An installed Kairo is
+# another file, so it may stay open while we build.)
 $exe = Join-Path (Get-Location) 'target\release\kairo-desktop.exe'
-if (Get-Process kairo-desktop -ErrorAction SilentlyContinue) {
+if (Get-Process kairo-desktop -ErrorAction SilentlyContinue | Where-Object { $_.Path -eq $exe }) {
     Write-Host 'Kairo is running. Quit it first (tray icon > Quit Kairo), then run this again.' -ForegroundColor Yellow
     exit 1
 }
@@ -61,5 +62,11 @@ if ($Installer) {
     Write-Host "`nInstaller: $($setup.FullName)" -ForegroundColor Green
 } else {
     Write-Host "`nBuilt: $exe" -ForegroundColor Green
-    if (-not $NoRun) { Start-Process $exe }
+    if ($NoRun) { exit 0 }
+    # Only one Kairo runs at a time: a second one just brings up the first.
+    if (Get-Process kairo-desktop -ErrorAction SilentlyContinue) {
+        Write-Host 'Another Kairo is running. Quit it (tray icon > Quit Kairo), then start the file above.' -ForegroundColor Yellow
+    } else {
+        Start-Process $exe
+    }
 }

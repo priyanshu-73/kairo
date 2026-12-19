@@ -66,7 +66,7 @@ export interface Settings {
   voice_profile: string | null;
   /** Speech-to-text model; empty = the provider's usual one. */
   voice_model: string;
-  /** Two-letter language code; empty = detect. */
+  /** Two-letter language codes ("en, hi"); empty = the default, "auto" = any. */
   voice_language: string;
   cursor_speed: number;
   confirm_timeout_secs: number;
