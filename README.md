@@ -30,7 +30,7 @@ flowchart LR
 
 ## Why Kairo?
 
-- **Runs on Linux and Windows.** That includes X11 and Wayland, so GNOME, KDE, Sway and Hyprland all work.
+- **Runs on Linux and Windows.** On Linux that includes X11 and Wayland (some features are [limited on Wayland](docs/WAYLAND.md)).
 - **Bring your own key.** Use OpenAI, Anthropic or any OpenAI-compatible model, including local ones like Ollama or vLLM. Your keys stay in your OS keyring.
 - **Fast.** Kairo sends only what changed on screen, reads the screen's accessibility tree, and runs several steps per model call.
 - **Safe by default.** Moving your mouse takes control back immediately. Risky actions wait for your OK. Screen images and audio are never saved to disk.
@@ -67,7 +67,7 @@ Only download Kairo from the Releases page above. If your antivirus names a spec
 
 ## Status
 
-🚧 **Early development (M0: foundation).** See the [roadmap](docs/ARCHITECTURE.md#roadmap).
+**Early release (v0.1).** Kairo does real tasks on Linux and Windows today, but expect rough edges: see the [known issues](docs/releases/v0.1.0.md#known-issues). macOS is planned. See the [roadmap](docs/ARCHITECTURE.md#roadmap).
 
 ## Quick start (developers)
 

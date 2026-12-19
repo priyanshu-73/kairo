@@ -1,7 +1,7 @@
 //! Settings and API-key commands.
 
 use kairo_keys::ApiKey;
-use tauri::State;
+use tauri::{AppHandle, State};
 
 use crate::error::{CmdError, CmdResult};
 use crate::settings::Settings;
@@ -13,9 +13,13 @@ pub async fn get_settings(state: State<'_, AppState>) -> CmdResult<Settings> {
     Ok(state.settings.lock().await.clone())
 }
 
-/// Replace and save settings. (Hotkey changes apply after a restart until M3.)
+/// Replace and save settings. New shortcuts work at once.
 #[tauri::command]
-pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> CmdResult<()> {
+pub async fn save_settings(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    settings: Settings,
+) -> CmdResult<()> {
     if let Some(id) = &settings.active_profile {
         if !settings.profiles.iter().any(|p| &p.id == id) {
             return Err(CmdError::Invalid(format!(
@@ -25,6 +29,11 @@ pub async fn save_settings(state: State<'_, AppState>, settings: Settings) -> Cm
     }
     let mut current = state.settings.lock().await;
     let settings = settings.keep_owned(&current);
+    let old = (current.hotkey.as_str(), current.kill_switch.as_str());
+    let new = (settings.hotkey.as_str(), settings.kill_switch.as_str());
+    if old != new {
+        crate::hotkeys::change(&app, old, new).map_err(CmdError::Invalid)?;
+    }
     settings.save(&state.config_dir)?;
     *current = settings;
     Ok(())

@@ -1,6 +1,8 @@
 //! Shared HTTP plumbing: one client with sane timeouts, auth headers per
 //! provider, friendly error messages, and the "Test connection" call.
 
+use std::time::Duration;
+
 use kairo_core::{Error, Result};
 use kairo_keys::ApiKey;
 use serde::Deserialize;
@@ -83,16 +85,38 @@ impl Http {
     }
 
     /// POST JSON, return JSON. `extra` adds headers (e.g. `anthropic-beta`).
+    /// A short hiccup (a busy or restarting server, a failed connection) is
+    /// tried again, so it doesn't end the whole task.
     pub async fn post(&self, path: &str, body: &Value, extra: &[(&str, String)]) -> Result<Value> {
         let url = self.url(path);
-        let mut req = self.authed(self.client.post(&url)).json(body);
-        for (k, v) in extra {
-            req = req.header(*k, v);
-        }
-        let resp = req
-            .send()
-            .await
-            .map_err(|e| Error::Provider(format!("could not reach {url}: {e}")))?;
+        let mut waits = RETRY_WAITS.iter();
+        let resp = loop {
+            let mut req = self.authed(self.client.post(&url)).json(body);
+            for (k, v) in extra {
+                req = req.header(*k, v);
+            }
+            let sent = req.send().await;
+            let (retry, asked) = match &sent {
+                Ok(r) => (is_hiccup(r.status().as_u16()), retry_after(r.headers())),
+                Err(e) => (e.is_connect(), None),
+            };
+            match waits.next() {
+                // A server that asks for a long wait won't be ready in time.
+                Some(wait) if retry && asked.is_none_or(|a| a <= MAX_RETRY_WAIT) => {
+                    let wait = asked.unwrap_or(*wait).max(*wait);
+                    tracing::info!(
+                        status = sent.as_ref().map_or(0, |r| r.status().as_u16()),
+                        wait_ms = wait.as_millis() as u64,
+                        "the AI service had a hiccup: trying again"
+                    );
+                    tokio::time::sleep(wait).await;
+                }
+                _ => {
+                    break sent
+                        .map_err(|e| Error::Provider(format!("could not reach {url}: {e}")))?
+                }
+            }
+        };
         let status = resp.status();
         let text = resp
             .text()
@@ -246,6 +270,23 @@ fn looks_live_only(id: &str) -> bool {
     id.contains("native-audio") || id.split(['-', '/', '.']).any(|w| w == "live")
 }
 
+/// Waits before the second and third try.
+const RETRY_WAITS: [Duration; 2] = [Duration::from_millis(700), Duration::from_millis(2500)];
+/// The longest wait a server may ask for before Kairo gives up instead.
+const MAX_RETRY_WAIT: Duration = Duration::from_secs(8);
+
+/// Errors that often pass by themselves: rate limits, bad gateway,
+/// unavailable, gateway timeout, and Anthropic's "overloaded" (529).
+fn is_hiccup(status: u16) -> bool {
+    matches!(status, 429 | 502 | 503 | 504 | 529)
+}
+
+/// The server's `Retry-After` in seconds, if it sent one.
+fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
+    let secs: f64 = headers.get("retry-after")?.to_str().ok()?.parse().ok()?;
+    Duration::try_from_secs_f64(secs).ok()
+}
+
 /// How every "bad key" error starts (HTTP 401 or 403), so callers can tell a
 /// refused key from a network problem: see [`crate::key_rejected`].
 pub const KEY_REJECTED: &str = "the API key was rejected";
@@ -297,6 +338,45 @@ mod tests {
             explain(500, "oops"),
             "the provider had a problem; try again (HTTP 500)"
         );
+    }
+
+    /// A tiny server that answers each connection with the next status, then
+    /// says how many requests it got.
+    async fn post_to(answers: &'static [&'static str]) -> (Result<Value>, usize) {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let profile = ProviderProfile {
+            base_url: Some(format!("http://{}", l.local_addr().unwrap())),
+            ..ProviderProfile::new("t", ProviderKind::OpenAiCompatible)
+        };
+        let server = tokio::spawn(async move {
+            let mut n = 0;
+            for a in answers {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = [0u8; 4096];
+                let _ = s.read(&mut buf).await;
+                let head =
+                    format!("HTTP/1.1 {a}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}");
+                s.write_all(head.as_bytes()).await.unwrap();
+                n += 1;
+            }
+            n
+        });
+        let http = Http::new(&profile, None).unwrap();
+        let r = http.post("/x", &serde_json::json!({}), &[]).await;
+        server.abort();
+        (r, server.await.unwrap_or(0))
+    }
+
+    #[tokio::test]
+    async fn a_hiccup_is_tried_again_but_a_bad_request_is_not() {
+        let (r, _) = post_to(&["503 Unavailable", "200 OK"]).await;
+        assert!(r.is_ok(), "{r:?}");
+        let (r, _) = post_to(&["400 Bad Request", "200 OK"]).await;
+        assert!(r.is_err());
+        // Asked to wait a minute: say so now instead of hanging.
+        let (r, _) = post_to(&["429 Slow\r\nretry-after: 60", "200 OK"]).await;
+        assert!(r.is_err());
     }
 
     #[test]

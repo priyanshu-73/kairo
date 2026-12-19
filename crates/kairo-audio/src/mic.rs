@@ -1,4 +1,5 @@
-//! The **microphone**: opens your default input device and hands out
+//! The **microphone**: opens your default input device (or, if that one
+//! turned out to send no sound, another one) and hands out
 //! 20 ms chunks of 16 kHz mono audio, in memory only, with background
 //! noise taken out (see [`crate::denoise`]).
 //!
@@ -75,6 +76,65 @@ impl Mic {
     }
 }
 
+/// Microphones that opened but sent no sound since Kairo started (some
+/// webcams do this), so the next try uses another one.
+static SILENT: std::sync::Mutex<Vec<String>> = std::sync::Mutex::new(Vec::new());
+
+/// The first of `names` (the default one first) that isn't known to be
+/// silent; the default one when they all are.
+fn pick<'a>(names: &'a [String], silent: &[String]) -> Option<&'a String> {
+    names
+        .iter()
+        .find(|n| !silent.contains(n))
+        .or_else(|| names.first())
+}
+
+impl Mic {
+    /// This microphone sent no sound: remember that, and say what happens next.
+    pub fn gave_no_sound(&self) -> String {
+        let mut silent = SILENT.lock().unwrap_or_else(|e| e.into_inner());
+        if !silent.contains(&self.device) {
+            silent.push(self.device.clone());
+        }
+        let names = input_names();
+        match pick(&names, &silent) {
+            Some(next) if !silent.contains(next) => format!(
+                "\"{}\" sends no sound. Kairo will use \"{next}\" instead: try again.",
+                self.device
+            ),
+            _ => {
+                // Nothing else to try: start over, it may be plugged back in.
+                silent.clear();
+                format!(
+                    "\"{}\" sends no sound. Check that it isn't muted, or choose another input in your sound settings.",
+                    self.device
+                )
+            }
+        }
+    }
+}
+
+#[allow(deprecated)]
+fn name_of(d: &cpal::Device) -> String {
+    d.name().unwrap_or_else(|_| "microphone".into())
+}
+
+/// Names of the microphones, the default one first. On Linux ALSA lists many
+/// entries that aren't real microphones, so only the default counts there.
+fn input_names() -> Vec<String> {
+    let host = cpal::default_host();
+    let mut names: Vec<String> = host.default_input_device().iter().map(name_of).collect();
+    if cfg!(windows) {
+        for d in host.input_devices().into_iter().flatten() {
+            let n = name_of(&d);
+            if !names.contains(&n) {
+                names.push(n);
+            }
+        }
+    }
+    names
+}
+
 impl Drop for Mic {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Relaxed);
@@ -115,13 +175,25 @@ fn run(
 
 fn build(tx: SyncSender<AudioChunk>, denoise: bool) -> Result<(cpal::Stream, String), AudioError> {
     let host = cpal::default_host();
-    let device = host.default_input_device().ok_or_else(|| {
+    let mut device = host.default_input_device().ok_or_else(|| {
         AudioError(
             "no microphone found: plug one in or choose an input in your sound settings".into(),
         )
     })?;
-    #[allow(deprecated)]
-    let name = device.name().unwrap_or_else(|_| "microphone".into());
+    let silent = SILENT.lock().unwrap_or_else(|e| e.into_inner()).clone();
+    if silent.contains(&name_of(&device)) {
+        let names = input_names();
+        let wanted = pick(&names, &silent);
+        if let Some(d) = host
+            .input_devices()
+            .into_iter()
+            .flatten()
+            .find(|d| Some(&name_of(d)) == wanted)
+        {
+            device = d;
+        }
+    }
+    let name = name_of(&device);
     let config = device
         .default_input_config()
         .map_err(|e| AudioError(format!("the microphone can't be used: {e}")))?;
@@ -184,4 +256,22 @@ where
             None,
         )
         .map_err(|e| AudioError(format!("could not open the microphone: {e}")))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::pick;
+
+    #[test]
+    fn a_silent_microphone_is_skipped() {
+        let names: Vec<String> = vec!["Webcam".into(), "Headset".into()];
+        let silent = |n: &[&str]| n.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(pick(&names, &[]).unwrap(), "Webcam");
+        assert_eq!(pick(&names, &silent(&["Webcam"])).unwrap(), "Headset");
+        assert_eq!(
+            pick(&names, &silent(&["Webcam", "Headset"])).unwrap(),
+            "Webcam"
+        );
+        assert!(pick(&[], &[]).is_none());
+    }
 }

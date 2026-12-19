@@ -5,6 +5,13 @@ all-features = true
 [advisories]
 version = 2
 yanked = "deny"
+ignore = [
+  # No fix or replacement yet. Used through the Linux desktop portals, keyring and accessibility crates.
+  { id = "RUSTSEC-2026-0370", reason = "zvariant is unmaintained; comes with zbus" },
+  { id = "RUSTSEC-2026-0371", reason = "zbus_names is unmaintained; comes with zbus" },
+  { id = "RUSTSEC-2026-0372", reason = "zvariant_derive is unmaintained; comes with zbus" },
+  { id = "RUSTSEC-2026-0620", reason = "only the AVX-512 backend, which needs a nightly compiler; we build on stable" },
+]
 
 [licenses]
 version = 2

@@ -57,6 +57,7 @@ enum Req {
         String,
         oneshot::Sender<std::result::Result<Option<Rect>, String>>,
     ),
+    PasswordFocused(oneshot::Sender<Option<bool>>),
 }
 
 /// Handle to the UI Automation thread.
@@ -98,6 +99,13 @@ impl Elements {
             .ok()
             .and_then(|r| r.ok())
             .unwrap_or_default()
+    }
+
+    /// Does a password field have the keyboard right now?
+    pub async fn password_focused(&self) -> Option<bool> {
+        let (tx, rx) = oneshot::channel();
+        self.tx.send(Req::PasswordFocused(tx)).ok()?;
+        tokio::time::timeout(WAIT, rx).await.ok()?.ok()?
     }
 
     /// Where a listed element is now, if it's still the same element.
@@ -186,6 +194,15 @@ impl Worker {
             }
             Req::Locate(id, reply) => {
                 let _ = reply.send(self.locate(&id));
+            }
+            Req::PasswordFocused(reply) => {
+                // SAFETY: live reads on an element made on this thread.
+                let password = unsafe {
+                    self.uia
+                        .GetFocusedElement()
+                        .and_then(|e| e.CurrentIsPassword())
+                };
+                let _ = reply.send(password.ok().map(|b| b.as_bool()));
             }
         }
     }

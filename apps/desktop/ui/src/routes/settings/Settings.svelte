@@ -114,6 +114,25 @@
     }
   }
 
+  let shortcutNote = $state<{ kind: 'ok' | 'error'; text: string } | null>(null);
+
+  /** Save a shortcut once it is fully typed. Kairo refuses one it can't use: put the old one back. */
+  async function setShortcut(which: 'hotkey' | 'kill_switch', box: HTMLInputElement) {
+    if (!settings) return;
+    const old = settings[which];
+    const keys = box.value.trim().toLowerCase();
+    if (keys === old) return void (box.value = old);
+    try {
+      await api.saveSettings({ ...$state.snapshot(settings), [which]: keys });
+      settings[which] = keys;
+      box.value = keys;
+      shortcutNote = { kind: 'ok', text: `Saved. ${keys} works now.` };
+    } catch (e) {
+      box.value = old;
+      shortcutNote = { kind: 'error', text: errorText(e) };
+    }
+  }
+
   async function saveKey() {
     if (!selected || !keyDraft.trim()) return;
     try {
@@ -294,10 +313,11 @@
     <section>
       <h2>Shortcuts</h2>
       <div class="grid">
-        <label>Open Kairo <input bind:value={settings.hotkey} /></label>
-        <label>Stop Kairo (kill switch) <input bind:value={settings.kill_switch} /></label>
+        <label>Open Kairo <input value={settings.hotkey} onchange={(e) => setShortcut('hotkey', e.currentTarget)} /></label>
+        <label>Stop Kairo (kill switch) <input value={settings.kill_switch} onchange={(e) => setShortcut('kill_switch', e.currentTarget)} /></label>
       </div>
-      <p class="help">Shortcut changes apply the next time Kairo starts.</p>
+      {#if shortcutNote}<p class="status {shortcutNote.kind}" role="status">{shortcutNote.text}</p>{/if}
+      <p class="help">Write it like alt+space or ctrl+alt+k, then press Enter. It works right away.</p>
     </section>
 
     <section>
@@ -360,8 +380,7 @@
         </label>
         <p class="help">
           Audio stays in memory and is never saved. On this computer, nothing you say leaves the
-          machine; the model is downloaded once from Hugging Face and checked before use. A new
-          shortcut needs a restart; everything else applies at once.
+          machine; the model is downloaded once from Hugging Face and checked before use.
         </p>
       {/if}
     </section>
@@ -425,12 +444,8 @@
       <h2>Privacy</h2>
       <p class="help">
         Screenshots and audio stay in memory and go only to the AI provider you chose. They're never
-        saved.
+        saved. Kairo has no telemetry: it sends nothing about you to its makers.
       </p>
-      <label class="check">
-        <input type="checkbox" bind:checked={settings.telemetry} />
-        Share anonymous speed metrics to help improve Kairo
-      </label>
     </section>
   {/if}
 </main>

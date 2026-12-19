@@ -645,6 +645,12 @@ impl<'a> Runner<'a> {
     /// button's name is known the label rule asks instead, and when it isn't,
     /// only after a real message, not a name typed into a search box.
     fn may_send(&self, action: &Action, target: Option<&Element>) -> bool {
+        // A line break that is typed (not pasted) is an Enter press.
+        if let Action::Type { text } = action {
+            return has_line_break(text)
+                && self.in_search != Some(true)
+                && !(self.deps.input.can_paste() && text.chars().count() >= PASTE_FROM);
+        }
         if !self.typed {
             return false;
         }
@@ -705,7 +711,11 @@ impl<'a> Runner<'a> {
             }
         }
 
-        let focused = sight.elements.iter().find(|e| e.focused);
+        // Which field has the keyboard. The list is from before this batch,
+        // so a click or a Tab can make it out of date.
+        let mut focused = sight.elements.iter().find(|e| e.focused).cloned();
+        let mut focus_known = true;
+        let password_near = sight.elements.iter().any(|e| e.sensitive);
         for (i, step) in steps.iter().enumerate() {
             if let Some(s) = self.poll_stop() {
                 return Ok(Batch::Stopped(s));
@@ -777,10 +787,37 @@ impl<'a> Runner<'a> {
                 Action::OpenApp { name } => Some(name.as_str()),
                 _ => live.as_deref().or(sight.app.as_deref()),
             };
+            if matches!(action, Action::Type { .. }) {
+                match self.deps.a11y.password_focused().await {
+                    Some(true) => {
+                        let mut f = focused.take().unwrap_or_else(unknown_field);
+                        f.sensitive = true;
+                        focused = Some(f);
+                    }
+                    Some(false) => {
+                        if let Some(f) = &mut focused {
+                            f.sensitive = false;
+                        }
+                    }
+                    // Can't tell, and there is a password field here: look
+                    // again before typing anything.
+                    None if !focus_known && password_near => {
+                        notes.push(
+                            "Nothing was typed: there is a password field here and Kairo wasn't sure \
+                             which field has the keyboard. Look at the new screenshot and element \
+                             list, then type into the right field in a new turn. Never type passwords."
+                                .into(),
+                        );
+                        outcomes[i] = StepOutcome::Failed("not sure which field has focus".into());
+                        break;
+                    }
+                    None => {}
+                }
+            }
             match self.deps.gate.check(
                 &action,
                 target,
-                focused,
+                focused.as_ref(),
                 app,
                 self.may_send(&action, target),
             ) {
@@ -871,6 +908,13 @@ impl<'a> Runner<'a> {
                     let pasted = async {
                         match input.paste(text).await {
                             Ok(true) => Ok(()),
+                            // The safety check expected a paste. Typing the
+                            // line breaks would press Enter instead.
+                            Ok(false) if input.can_paste() && has_line_break(text) => {
+                                Err(Error::Platform(
+                                    "the clipboard was busy, so nothing was typed; try again".into(),
+                                ))
+                            }
                             Ok(false) => input.perform(&action).await,
                             Err(e) => Err(e),
                         }
@@ -889,6 +933,23 @@ impl<'a> Runner<'a> {
                 }
             };
             if result.is_ok() {
+                match &action {
+                    Action::Click { .. } | Action::ClickElement { .. } => {
+                        // Clicking a field focuses it. Anything else (a label,
+                        // an unnamed spot) may have moved focus anywhere.
+                        focus_known = target.is_some_and(|t| t.sensitive || t.role == "text field");
+                        focused = target.filter(|_| focus_known).cloned();
+                    }
+                    Action::Key { combo } if moves_focus(&combo.to_string()) => {
+                        focus_known = false;
+                        focused = None;
+                    }
+                    Action::OpenApp { .. } => {
+                        focus_known = false;
+                        focused = None;
+                    }
+                    _ => {}
+                }
                 // Track text that may still be unsent (see the messaging rule in kairo-safety).
                 match &action {
                     Action::Type { text } => {
@@ -999,6 +1060,43 @@ fn only_scroll_or_wait(steps: &[Step]) -> bool {
 
 /// Unsent text at least this long is treated as a message, not a search.
 const MESSAGE_LEN: usize = 20;
+
+/// Does this text press Enter when it is typed key by key?
+fn has_line_break(text: &str) -> bool {
+    text.contains(['\n', '\r'])
+}
+
+/// Can this key move the keyboard to another field? Moving the cursor and
+/// editing can't; anything else (Tab, Enter, shortcuts) might.
+fn moves_focus(combo: &str) -> bool {
+    !matches!(
+        combo,
+        "up" | "down"
+            | "left"
+            | "right"
+            | "home"
+            | "end"
+            | "backspace"
+            | "delete"
+            | "ctrl+a"
+            | "ctrl+c"
+            | "ctrl+v"
+            | "ctrl+z"
+    )
+}
+
+/// Stands for a focused field that isn't in the element list.
+fn unknown_field() -> Element {
+    Element {
+        id: String::new(),
+        role: "text field".into(),
+        name: String::new(),
+        rect: Rect::new(0, 0, 0, 0),
+        enabled: true,
+        focused: true,
+        sensitive: false,
+    }
+}
 
 /// Text at least this long is pasted instead of typed.
 const PASTE_FROM: usize = 40;

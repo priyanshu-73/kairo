@@ -123,22 +123,25 @@ impl Settings {
     /// Load from disk, or return defaults if there is no file yet.
     pub fn load(dir: &Path) -> std::io::Result<Self> {
         match std::fs::read(Self::path(dir)) {
-            Ok(bytes) => serde_json::from_slice::<Self>(&bytes)
-                .map(|mut s| {
+            Ok(bytes) => match serde_json::from_slice::<Self>(&bytes) {
+                Ok(mut s) => {
                     if !s.hold_to_talk_default {
                         s.voice_mode = "hold".into();
                         s.hold_to_talk_default = true;
                     }
                     // Older files: empty used to mean "any language".
                     s.voice_language = s.spoken_languages().to_string();
-                    s
-                })
-                .map_err(|e| {
-                    std::io::Error::new(
-                        std::io::ErrorKind::InvalidData,
-                        format!("settings.json is invalid: {e}"),
-                    )
-                }),
+                    Ok(s)
+                }
+                // A damaged file must not keep Kairo from opening: set it
+                // aside and start with setup again (keys are in the keyring).
+                Err(e) => {
+                    let aside = dir.join("settings.json.broken");
+                    tracing::warn!(error = %e, "settings.json can't be read: kept as settings.json.broken");
+                    std::fs::rename(Self::path(dir), aside)?;
+                    Ok(Self::default())
+                }
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Self::default()),
             Err(e) => Err(e),
         }
@@ -206,6 +209,16 @@ mod hold_to_talk_tests {
             std::fs::write(Settings::path(&dir), json).unwrap();
             assert_eq!(Settings::load(&dir).unwrap().voice_language, want);
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_damaged_file_is_set_aside_and_kairo_still_opens() {
+        let dir = std::env::temp_dir().join(format!("kairo-broken-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::fs::write(Settings::path(&dir), "{\"hotkey\": \"alt+sp").unwrap();
+        assert!(!Settings::load(&dir).unwrap().onboarded);
+        assert!(dir.join("settings.json.broken").is_file());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

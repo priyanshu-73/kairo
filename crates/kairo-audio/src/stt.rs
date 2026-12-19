@@ -365,6 +365,18 @@ mod local {
         /// every sentence costs time with the bigger models.
         state: std::sync::Mutex<Option<whisper_rs::WhisperState>>,
         min_audio_ctx: i32,
+        threads: usize,
+    }
+
+    /// How many threads whisper.cpp uses: three quarters of the CPU's, at most
+    /// 8. Using them all is slower as soon as anything else runs, because
+    /// every step waits for the slowest thread. On a 4-core, 8-thread i5, 6
+    /// threads took 0.8-0.9 s for a short English command; 8 took 1.0-1.7 s.
+    fn default_threads() -> usize {
+        std::thread::available_parallelism().map_or(4, |n| {
+            let n = n.get();
+            (n - n / 4).clamp(1, 8)
+        })
     }
 
     impl std::fmt::Debug for LocalStt {
@@ -419,11 +431,18 @@ mod local {
                 ctx,
                 state: std::sync::Mutex::new(None),
                 min_audio_ctx: info.min_audio_ctx,
+                threads: default_threads(),
             };
             // The first run sets whisper.cpp up and is several times slower
             // than the rest: do it now, while nobody is waiting.
             stt.transcribe(&[0.0; crate::SAMPLE_RATE as usize], Some("en"))?;
             Ok(stt)
+        }
+
+        /// Use this many threads (for timing; see `examples/transcribe.rs`).
+        pub fn with_threads(mut self, threads: usize) -> Self {
+            self.threads = threads.max(1);
+            self
         }
 
         /// Turn 16 kHz mono samples into words. `language`: "en", "hi", …;
@@ -463,7 +482,7 @@ mod local {
             }
             let state = slot.as_mut().expect("just made");
             let secs = audio.len() as f32 / crate::SAMPLE_RATE as f32;
-            let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 8));
+            let threads = self.threads;
             let mut language = language;
             if language.is_none() && !spoken.is_empty() {
                 let detect = |e| AudioError(format!("speech model: {e}"));

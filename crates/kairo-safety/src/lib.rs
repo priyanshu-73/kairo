@@ -260,6 +260,12 @@ pub fn evaluate(policy: &Policy, ctx: Context<'_>) -> Verdict {
                     reason: format!("This text contains a risky command (\"{}\").", p.trim()),
                 };
             }
+            // A typed line break presses Enter, which sends a chat message.
+            if text.contains(['\n', '\r']) {
+                if let Some(v) = check_message_send(policy, &ctx) {
+                    return v;
+                }
+            }
             Verdict::Allow
         }
 
@@ -509,6 +515,32 @@ mod tests {
         let p: Policy = serde_json::from_str(r#"{"allowed_apps":["code"]}"#).unwrap();
         assert_eq!(p.allowed_apps, vec!["code"]);
         assert!(!p.confirm_words.is_empty()); // defaults kept
+    }
+
+    #[test]
+    fn a_typed_line_break_in_a_chat_needs_confirmation() {
+        let p = Policy::default();
+        let verdict = |text: &str, app: &str, typed: bool| {
+            let a = Action::Type { text: text.into() };
+            evaluate(
+                &p,
+                Context {
+                    action: &a,
+                    target: None,
+                    focused: None,
+                    app: Some(app),
+                    typed,
+                },
+            )
+        };
+        assert!(matches!(
+            verdict("hi\n", "WhatsApp", true),
+            Verdict::Confirm { .. }
+        ));
+        assert_eq!(verdict("hi", "WhatsApp", true), Verdict::Allow);
+        assert_eq!(verdict("a\nb", "notes.txt - Notepad", true), Verdict::Allow);
+        // Pasted text (typed = false) doesn't press Enter.
+        assert_eq!(verdict("a\nb", "WhatsApp", false), Verdict::Allow);
     }
 
     #[test]

@@ -1186,3 +1186,115 @@ fn annotations_never_leave_the_screen() {
         "{r:?}"
     );
 }
+
+/// Blocks typing when the focused field is a password, like the real rules.
+struct PasswordGate;
+impl SafetyGate for PasswordGate {
+    fn check(
+        &self,
+        a: &Action,
+        _t: Option<&Element>,
+        f: Option<&Element>,
+        _app: Option<&str>,
+        _typed: bool,
+    ) -> GateDecision {
+        if matches!(a, Action::Type { .. }) && f.is_some_and(|f| f.sensitive) {
+            return GateDecision::Block("password".into());
+        }
+        GateDecision::Allow
+    }
+}
+
+fn login_form() -> Vec<Element> {
+    let field = |id: &str, name: &str, y: i32, sensitive: bool| Element {
+        id: id.into(),
+        role: if sensitive {
+            "password field".into()
+        } else {
+            "text field".into()
+        },
+        name: name.into(),
+        rect: Rect::new(100, y, 200, 20),
+        enabled: true,
+        focused: !sensitive,
+        sensitive,
+    };
+    let mut label = field("e3", "Password", 80, false);
+    label.role = "text".into();
+    label.focused = false;
+    vec![
+        field("e1", "Email", 20, false),
+        field("e2", "Password", 100, true),
+        label,
+    ]
+}
+
+/// What was typed after these steps on a login form (email field focused).
+async fn typed_on_login_form(first: Step) -> usize {
+    let secret = Step::Action(Action::Type {
+        text: "hunter2".into(),
+    });
+    let mut r = rig(
+        vec![turn(vec![first, secret], false), turn(vec![], true)],
+        allow,
+        true,
+        login_form(),
+    );
+    r.deps.gate = Arc::new(PasswordGate);
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(out.is_ok(), "{out:?}");
+    let done = r.input.0.lock().unwrap();
+    done.iter()
+        .filter(|a| matches!(a, Action::Type { .. }))
+        .count()
+}
+
+#[tokio::test]
+async fn focus_is_followed_within_a_batch_so_passwords_stay_blocked() {
+    let tab = Step::Action(Action::Key {
+        combo: crate::action::KeyCombo::parse("tab").unwrap(),
+    });
+    // Points are in the model's half-size picture.
+    assert_eq!(typed_on_login_form(click(100, 55)).await, 0, "the field");
+    assert_eq!(typed_on_login_form(click(100, 45)).await, 0, "its label");
+    assert_eq!(typed_on_login_form(tab).await, 0, "Tab from the email");
+    assert_eq!(typed_on_login_form(click(100, 15)).await, 1, "the email");
+}
+
+/// Records whether each typed text might send something.
+#[derive(Default)]
+struct TypeLog(Mutex<Vec<bool>>);
+impl SafetyGate for TypeLog {
+    fn check(
+        &self,
+        a: &Action,
+        _t: Option<&Element>,
+        _f: Option<&Element>,
+        _app: Option<&str>,
+        typed: bool,
+    ) -> GateDecision {
+        if matches!(a, Action::Type { .. }) {
+            self.0.lock().unwrap().push(typed);
+        }
+        GateDecision::Allow
+    }
+}
+
+#[tokio::test]
+async fn a_typed_line_break_counts_as_pressing_enter() {
+    let typ = |t: &str| Step::Action(Action::Type { text: t.into() });
+    let mut r = rig(
+        vec![
+            turn(vec![typ("hi"), typ("hi\n")], false),
+            turn(vec![], true),
+        ],
+        allow,
+        true,
+        vec![],
+    );
+    let log = Arc::new(TypeLog::default());
+    r.deps.gate = log.clone();
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(out.is_ok());
+    assert_eq!(*log.0.lock().unwrap(), vec![false, true]);
+}

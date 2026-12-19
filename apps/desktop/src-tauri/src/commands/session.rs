@@ -2,8 +2,7 @@
 //!
 //! `submit_command` builds the agent from the active provider profile and
 //! settings, runs it on a background task, and forwards its events to every
-//! window. Eyes and hands come from `kairo-capture` / `kairo-input`; until
-//! their M1 backends land, a run stops with a clear "arrives in M1" message.
+//! window. Eyes and hands come from `kairo-capture` / `kairo-input`.
 
 use std::sync::Arc;
 use std::time::Duration;
@@ -262,9 +261,23 @@ pub async fn submit_command(
             cancel: cancel_rx,
             human,
         };
-        let result = agent::run(&asked, provider.as_ref(), &deps, &cfg, controls, &tx).await;
-        drop(tx);
+        // On its own task: if something inside crashes, Kairo must not stay
+        // "busy" for ever.
+        let result = tauri::async_runtime::spawn(async move {
+            agent::run(&asked, provider.as_ref(), &deps, &cfg, controls, &tx).await
+        })
+        .await;
         let _ = forward.await;
+        let result = match result {
+            Ok(r) => r,
+            Err(e) => {
+                tracing::error!(error = %e, "the task crashed");
+                set_state(&app, SessionState::Failed, None).await;
+                Err(kairo_core::Error::Other(
+                    "something went wrong inside Kairo. Please try again.".into(),
+                ))
+            }
+        };
 
         if remember {
             let note = last_note.lock().expect("note").take();

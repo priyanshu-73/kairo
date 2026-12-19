@@ -1,13 +1,13 @@
 //! **Voice**: talk to Kairo instead of typing.
 //!
 //! Ways to talk (Settings → Voice):
-//! - **Live** (the default): tap the open shortcut (Alt+Space) once and just
+//! - **Live**: tap the open shortcut (Alt+Space) once and just
 //!   talk, sentence after sentence, like talking to a person. Each sentence
 //!   runs as soon as you pause. Talk while Kairo works and each command
 //!   waits its turn (it starts when the running task ends); say "stop" to
 //!   stop it and forget the waiting ones. Tap the shortcut again, say "stop listening", or stay
 //!   quiet for three minutes to end.
-//! - **Hold to talk**: hold the shortcut while you speak; a quick tap still
+//! - **Hold to talk** (the default): hold the shortcut while you speak; a quick tap still
 //!   opens the type-in panel.
 //! - **The microphone button** in the panel does the same as the shortcut.
 //!
@@ -45,6 +45,8 @@ pub const LEVEL_EVENT: &str = "voice://level";
 const TAP: Duration = Duration::from_millis(350);
 /// Audio still recorded after you let go or press stop.
 const TAIL: Duration = Duration::from_millis(300);
+/// A microphone that sends nothing for this many tries of 100 ms is not working.
+const SILENT_AFTER: u32 = 20;
 /// Live listening ends after this long without speech.
 const LIVE_IDLE: Duration = Duration::from_secs(180);
 
@@ -691,8 +693,8 @@ fn record(
         }
         let Some(chunk) = mic.next(Duration::from_millis(100)) else {
             silent_device += 1;
-            if silent_device >= 30 {
-                return Recording::Failed("the microphone stopped sending sound".into());
+            if silent_device >= SILENT_AFTER {
+                return Recording::Failed(mic.gave_no_sound());
             }
             continue;
         };
@@ -867,8 +869,8 @@ fn live_loop(
         }
         let Some(chunk) = mic.next(Duration::from_millis(100)) else {
             silent_device += 1;
-            if silent_device >= 30 {
-                return Some("Microphone: it stopped sending sound.".into());
+            if silent_device >= SILENT_AFTER {
+                return Some(format!("Microphone: {}", mic.gave_no_sound()));
             }
             continue;
         };

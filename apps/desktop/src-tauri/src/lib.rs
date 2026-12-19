@@ -37,35 +37,49 @@ fn show_main(app: &tauri::AppHandle) {
 
 /// Start the app. Called from `main.rs`.
 pub fn run() {
-    // Timings and errors only: never screen contents, typed text or keys.
-    match kairo_telemetry::default_log_file() {
-        Some(f) => kairo_telemetry::init_with_file(&f),
-        None => kairo_telemetry::init(kairo_telemetry::LogFormat::Pretty),
-    }
     kairo_input::init_platform();
 
     tauri::Builder::default()
         // Must be first: launching Kairo again just brings up its window.
-        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
-            show_main(app);
+        // `kairo-desktop --toggle` opens or closes the panel, for desktops
+        // where apps can't have global shortcuts (docs/WAYLAND.md).
+        .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
+            if args.iter().skip(1).any(|a| a == "--toggle") {
+                windows::badge::toggle(app);
+            } else {
+                show_main(app);
+            }
         }))
         .plugin(hotkeys::plugin())
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::Moved(_) if window.label() == windows::badge::LABEL => {
                 windows::badge::on_moved(window.app_handle());
             }
-            // Closing Settings or setup only hides them: a closed (destroyed)
-            // window could never be opened again from the gear or the tray.
-            tauri::WindowEvent::CloseRequested { api, .. }
-                if [windows::settings::LABEL, windows::onboarding::LABEL]
-                    .contains(&window.label()) =>
-            {
+            // Never let a window really close: a closed (destroyed) window
+            // can't be opened again, and without the badge Kairo would keep
+            // running with nothing to click. Alt+F4 folds the badge's panel,
+            // leaves the overlay alone, and hides Settings and setup. To quit
+            // Kairo, use the tray.
+            tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
-                let _ = window.hide();
+                match window.label() {
+                    windows::badge::LABEL => windows::badge::fold(window.app_handle()),
+                    windows::overlay::LABEL => {}
+                    _ => {
+                        let _ = window.hide();
+                    }
+                }
             }
             _ => {}
         })
         .setup(|app| {
+            // Here, not earlier: a second launch never gets this far, so it
+            // can't move the running Kairo's log aside.
+            // Timings and errors only: never screen contents, typed text or keys.
+            match kairo_telemetry::default_log_file() {
+                Some(f) => kairo_telemetry::init_with_file(&f),
+                None => kairo_telemetry::init(kairo_telemetry::LogFormat::Pretty),
+            }
             let config_dir = app.path().app_config_dir()?;
             let state = state::AppState::load(config_dir)?;
             // `setup` runs before the async runtime is busy, so a blocking read is fine here.
@@ -100,7 +114,7 @@ pub fn run() {
 
             tray::create(app.handle())?;
             windows::overlay::cover_all_monitors(app.handle())?;
-            let failed = hotkeys::register(app.handle(), &hotkey, &kill_switch)?;
+            let failed = hotkeys::register(app.handle(), &hotkey, &kill_switch);
 
             // The badge is always there; setup opens until it is finished.
             windows::badge::init(app.handle());

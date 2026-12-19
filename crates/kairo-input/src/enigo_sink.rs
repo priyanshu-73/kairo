@@ -90,6 +90,10 @@ impl InputSink for EnigoSink {
         r
     }
 
+    fn can_paste(&self) -> bool {
+        with_clipboard(|_| ()).is_some()
+    }
+
     async fn paste(&self, text: &str) -> Result<bool> {
         let text = text.to_string();
         // Put the text on the clipboard, remembering what was there.

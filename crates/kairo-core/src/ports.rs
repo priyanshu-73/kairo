@@ -65,6 +65,12 @@ pub trait InputSink: Send + Sync {
     async fn paste(&self, _text: &str) -> Result<bool> {
         Ok(false)
     }
+
+    /// Can [`Self::paste`] work here? A typed line break is an Enter press
+    /// (it may send a message); a pasted one isn't.
+    fn can_paste(&self) -> bool {
+        false
+    }
 }
 
 /// The human touched the mouse or keyboard.
@@ -129,6 +135,10 @@ pub trait A11yTree: Send + Sync {
     /// - `Err`: it changed or closed since the screenshot; don't click.
     async fn locate(&self, _id: &str) -> Result<Option<Rect>> {
         Ok(None)
+    }
+    /// Does a password field have the keyboard right now? `None`: can't tell.
+    async fn password_focused(&self) -> Option<bool> {
+        None
     }
     /// Press element `id` through the accessibility API itself (its
     /// "click"/"press" action, or focus for a text field), without moving

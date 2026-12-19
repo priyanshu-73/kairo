@@ -308,6 +308,13 @@
 
   const ended = (s: string) => s === 'idle' || s === 'done' || s === 'failed' || s === 'interrupted';
 
+  // Rust shows this window when a task starts, so it must be hidden again
+  // after every task, even one that failed before anything was drawn.
+  $effect(() => {
+    void session.state;
+    hideAsked = false;
+  });
+
   // Stopped or taken over: wipe everything at once.
   $effect(() => {
     if (session.state === 'failed' || session.state === 'interrupted') {
@@ -353,6 +360,7 @@
 
     // One clock drives fading and clean-up.
     const tick = setInterval(() => {
+      if (hideAsked) return; // hidden: nothing to do until the next task
       now = Date.now();
       if (drawings.some((d) => d.until <= now)) drawings = drawings.filter((d) => d.until > now);
       if (bubbles.some((b) => b.until <= now)) bubbles = bubbles.filter((b) => b.until > now);

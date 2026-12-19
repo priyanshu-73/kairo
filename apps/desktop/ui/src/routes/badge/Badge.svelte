@@ -211,6 +211,14 @@
     void api.badgeFit(panelHeight + 20);
   });
 
+  // The countdown of an "are you sure?" question. No clock runs otherwise.
+  $effect(() => {
+    if (!session.confirm) return;
+    now = Date.now();
+    const clock = setInterval(() => (now = Date.now()), 100);
+    return () => clearInterval(clock);
+  });
+
   // ---- Panel ---------------------------------------------------------------
   const refreshModel = () =>
     api
@@ -318,9 +326,7 @@
         }
       }),
     ];
-    const clock = setInterval(() => (now = Date.now()), 100);
     return () => {
-      clearInterval(clock);
       clearTimeout(checkTimer);
       cancelAnimationFrame(raf);
       for (const u of unlisten) void u.then((f) => f()).catch(() => {});
@@ -507,7 +513,6 @@
       0 3px 8px rgb(224 36 63 / 0.45),
       0 2px 4px rgb(0 0 0 / 0.35);
     border-radius: 48% 52% 50% 50% / 52% 48% 52% 48%;
-    animation: wobble 5.5s ease-in-out infinite;
     transition:
       background 0.4s,
       box-shadow 0.4s;
@@ -524,27 +529,27 @@
     outline-offset: 3px;
   }
 
-  /* A soft breathing shape when idle, quicker when thinking. */
+  /* The blob rests when idle: the badge is on screen all day, and an endless
+     animation here once kept a whole processor core busy. While it works it
+     moves with `transform` only, which the graphics card does without
+     drawing the blob again (animating its outline redraws every frame). */
   @keyframes wobble {
     0%,
     100% {
-      border-radius: 48% 52% 50% 50% / 52% 48% 52% 48%;
+      transform: scale(1);
     }
-    25% {
-      border-radius: 55% 45% 47% 53% / 45% 55% 45% 55%;
+    30% {
+      transform: scale(1.05, 0.96);
     }
-    50% {
-      border-radius: 45% 55% 55% 45% / 50% 46% 54% 50%;
-    }
-    75% {
-      border-radius: 52% 48% 44% 56% / 56% 50% 50% 44%;
+    70% {
+      transform: scale(0.96, 1.05);
     }
   }
   .think .body {
-    animation-duration: 1.4s;
+    animation: wobble 1.4s ease-in-out infinite;
   }
   .act .body {
-    animation-duration: 2.2s;
+    animation: wobble 2.2s ease-in-out infinite;
   }
 
   /* The halo: a ripple while thinking, a spinning ring while acting. */
@@ -591,7 +596,6 @@
       scale 0.08s linear,
       background 0.4s,
       box-shadow 0.4s;
-    animation-duration: 1.8s;
   }
   .listen .halo {
     opacity: calc(0.35 + var(--level, 0) * 0.65);
@@ -621,7 +625,7 @@
       inset 0 4px 8px rgb(255 255 255 / 0.35),
       0 0 0 6px rgb(255 181 71 / 0.25),
       0 3px 8px rgb(224 138 18 / 0.5);
-    animation-duration: 0.9s;
+    animation: wobble 0.9s ease-in-out infinite;
   }
   .flash-done .body {
     background:

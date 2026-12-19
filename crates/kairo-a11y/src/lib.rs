@@ -132,6 +132,11 @@ impl A11yTree for Desktop {
         Ok(title)
     }
 
+    #[cfg(windows)]
+    async fn password_focused(&self) -> Option<bool> {
+        self.elements?.password_focused().await
+    }
+
     async fn activate(&self, id: &str) -> Result<bool> {
         #[cfg(target_os = "linux")]
         if let Some(els) = &self.elements {

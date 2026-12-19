@@ -4,7 +4,7 @@
 //!
 //! Note for Wayland: some compositors (GNOME) don't let apps grab global
 //! shortcuts directly. There the user binds a system shortcut to run
-//! `kairo --toggle` instead (documented in docs/WAYLAND.md, implemented in M1).
+//! `kairo-desktop --toggle` instead (see docs/WAYLAND.md).
 
 use std::time::Instant;
 
@@ -56,22 +56,76 @@ async fn on_key(app: &AppHandle, pressed: Shortcut, key: ShortcutState, at: Inst
     }
 }
 
-/// Register both shortcuts. A shortcut that is already taken by another app
-/// is not fatal (the tray menu still works); the names of the shortcuts that
-/// failed are returned so the UI can tell the user.
-pub fn register(app: &AppHandle, hotkey: &str, kill_switch: &str) -> tauri::Result<Vec<String>> {
+/// Register both shortcuts. One that can't be read or is already taken by
+/// another app is never fatal (the tray menu still works); the names of the
+/// shortcuts that failed are returned so the UI can tell the user.
+pub fn register(app: &AppHandle, hotkey: &str, kill_switch: &str) -> Vec<String> {
     let mut failed = Vec::new();
-    let gs = app.global_shortcut();
     for (name, keys) in [("open Kairo", hotkey), ("kill switch", kill_switch)] {
-        let shortcut: Shortcut = keys.parse().map_err(|e| {
-            tauri::Error::Io(std::io::Error::other(format!(
-                "bad {name} shortcut {keys:?}: {e}"
-            )))
-        })?;
-        if let Err(e) = gs.register(shortcut) {
+        let done =
+            parse(keys).and_then(|s| app.global_shortcut().register(s).map_err(|e| e.to_string()));
+        if let Err(e) = done {
             tracing::warn!(%keys, error = %e, "could not register the {name} shortcut");
             failed.push(format!("{name} ({keys})"));
         }
     }
-    Ok(failed)
+    failed
+}
+
+/// Read a shortcut such as "alt+space". It needs Ctrl, Alt, Shift or Super
+/// (or an F-key): a bare letter would be taken away from every other app.
+fn parse(keys: &str) -> Result<Shortcut, String> {
+    let s: Shortcut = keys.trim().parse().map_err(|_| {
+        format!("Kairo can't read the shortcut \"{keys}\". Write it like alt+space or ctrl+alt+k.")
+    })?;
+    let last = keys.rsplit('+').next().unwrap_or_default().trim();
+    let f_key = last
+        .strip_prefix(['f', 'F'])
+        .is_some_and(|n| n.parse::<u8>().is_ok());
+    if s.mods.is_empty() && !f_key {
+        return Err(format!(
+            "The shortcut \"{keys}\" needs Ctrl, Alt, Shift or Super, for example alt+space."
+        ));
+    }
+    Ok(s)
+}
+
+/// Check both shortcuts before they are saved.
+pub fn check(hotkey: &str, kill_switch: &str) -> Result<(), String> {
+    if parse(hotkey)? == parse(kill_switch)? {
+        return Err("Opening and stopping Kairo need two different shortcuts.".into());
+    }
+    Ok(())
+}
+
+/// Use new shortcuts right away. If another app already has one, the old
+/// ones come back.
+pub fn change(app: &AppHandle, old: (&str, &str), new: (&str, &str)) -> Result<(), String> {
+    check(new.0, new.1)?;
+    let _ = app.global_shortcut().unregister_all();
+    let failed = register(app, new.0, new.1);
+    if failed.is_empty() {
+        return Ok(());
+    }
+    let _ = app.global_shortcut().unregister_all();
+    register(app, old.0, old.1);
+    Err(format!(
+        "Another app already uses the shortcut for: {}. Pick a different one.",
+        failed.join(", ")
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::check;
+
+    #[test]
+    fn only_usable_shortcuts_are_saved() {
+        assert!(check("alt+space", "ctrl+alt+escape").is_ok());
+        assert!(check("F8", "ctrl+alt+escape").is_ok());
+        for bad in ["", "alt+", "alt+spac", "k", "space"] {
+            assert!(check(bad, "ctrl+alt+escape").is_err(), "{bad:?}");
+        }
+        assert!(check("alt+space", "alt+space").is_err());
+    }
 }

@@ -4,6 +4,22 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.0] - 2026-12-18
+
+First public release. Notes for users: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
+
+- **Safer: passwords stay off limits within a step.** When the AI clicked a password field and typed in the same step, Kairo still checked the field that had the keyboard before the click. It now follows the focus, and looks again when it isn't sure.
+- **Safer: a line break can't send a chat message unasked.** A typed line break presses Enter. In chat and mail apps that now asks first, like Enter itself.
+- **A short hiccup no longer ends a task.** When the AI service is briefly busy or unavailable, Kairo tries twice more before it stops.
+- **Kairo always opens.** A shortcut it couldn't read, or a damaged settings file, used to stop it from starting. Bad shortcuts are now refused when you type them, and a damaged file is kept as `settings.json.broken` while setup starts again.
+- **New shortcuts work right away**, without a restart.
+- **A microphone that sends no sound** (some webcams) is named, and on Windows Kairo uses another one the next time.
+- **The badge can't be closed by accident** (Alt+F4). Before, Kairo kept running with nothing to click.
+- **Faster voice:** Kairo leaves some processor threads free, which is quicker on busy laptops.
+- `kairo-desktop --toggle` opens or closes the panel, for GNOME on Wayland, where apps can't have global shortcuts (see docs/WAYLAND.md).
+- Removed the "Share anonymous speed metrics" switch: it never did anything, and Kairo has no telemetry.
 - **Fixed: Kairo closed by itself right after starting (seen on Windows).** The v0.1.0 speech engine was built for the build server's processor (AVX-512), so on PCs without AVX-512 the app crashed when it loaded the local speech model. Releases are now built for any processor with AVX2 (most PCs since about 2013-2015).
 - **Fixed on Windows: the badge and the overlay didn't react to tasks.** Their pages could start before Kairo was ready and then never heard about tasks. So the type-in panel stayed open (Kairo could even type into it), and the thinking ripple, the working ring and the voice glow never showed. Windows are now created after the app's state, and the panel folds before a task starts.
 - **Fixed on Windows: voice took a minute or more to understand a short command.** The speech engine was built without compiler optimizations.
@@ -12,11 +28,6 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 - Releases now have two installers: `.exe` for Windows and `.deb` for Ubuntu, Debian and similar. The `.msi`, `.rpm` and AppImage are no longer built.
 - The badge and its panel take less room: the window is only as tall as what it shows, so it no longer blocks clicks on empty space around it.
 - The landing page moved from `apps/web` to `landing/`, a standalone project (its own npm lockfile, static export to `out/`) so it can be deployed on its own. Every link to another page opens in a new tab, and GitHub links follow the default branch (`HEAD`) instead of `main`. It also has a Docker image (Node build, nginx serve; `docker compose up -d` on host port 3100, bound to 127.0.0.1 for a reverse proxy).
-
-## [0.1.0] - 2026-12-18
-
-First public release. Notes for users: [docs/releases/v0.1.0.md](docs/releases/v0.1.0.md).
-
 - Release builds for Linux now run on Ubuntu 24.04: the PipeWire library needs libpipewire 0.3.65+, which Ubuntu 22.04 doesn't have. The Linux package needs Ubuntu 24.04+ or Debian 13+.
 
 - Setup: a **How to set up** guide for the chosen AI, with a button that opens its key page (only known key pages can be opened).
