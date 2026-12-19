@@ -24,7 +24,7 @@
   "devDependencies": {
     "prettier": "^3.3.0",
     "prettier-plugin-svelte": "^3.2.0",
-    "turbo": "^2.1.0",
+    "turbo": "^2.11.16",
     "typescript": "^5.6.0"
   },
   "pnpm": {
