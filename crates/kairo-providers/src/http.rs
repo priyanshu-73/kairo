@@ -340,17 +340,15 @@ mod tests {
         );
     }
 
-    /// A tiny server that answers each connection with the next status, then
-    /// says how many requests it got.
-    async fn post_to(answers: &'static [&'static str]) -> (Result<Value>, usize) {
+    /// Posts to a tiny server that answers each connection with the next status.
+    async fn post_to(answers: &'static [&'static str]) -> Result<Value> {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
         let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let profile = ProviderProfile {
             base_url: Some(format!("http://{}", l.local_addr().unwrap())),
-            ..ProviderProfile::new("t", ProviderKind::OpenAiCompatible)
+            ..ProviderProfile::preset(ProviderKind::OpenAiCompatible)
         };
         let server = tokio::spawn(async move {
-            let mut n = 0;
             for a in answers {
                 let (mut s, _) = l.accept().await.unwrap();
                 let mut buf = [0u8; 4096];
@@ -358,24 +356,26 @@ mod tests {
                 let head =
                     format!("HTTP/1.1 {a}\r\ncontent-length: 2\r\nconnection: close\r\n\r\n{{}}");
                 s.write_all(head.as_bytes()).await.unwrap();
-                n += 1;
+                // Closing with unread data can reset the connection, so read
+                // until the client hangs up.
+                s.shutdown().await.unwrap();
+                while matches!(s.read(&mut buf).await, Ok(1..)) {}
             }
-            n
         });
         let http = Http::new(&profile, None).unwrap();
         let r = http.post("/x", &serde_json::json!({}), &[]).await;
         server.abort();
-        (r, server.await.unwrap_or(0))
+        r
     }
 
     #[tokio::test]
     async fn a_hiccup_is_tried_again_but_a_bad_request_is_not() {
-        let (r, _) = post_to(&["503 Unavailable", "200 OK"]).await;
+        let r = post_to(&["503 Unavailable", "200 OK"]).await;
         assert!(r.is_ok(), "{r:?}");
-        let (r, _) = post_to(&["400 Bad Request", "200 OK"]).await;
+        let r = post_to(&["400 Bad Request", "200 OK"]).await;
         assert!(r.is_err());
         // Asked to wait a minute: say so now instead of hanging.
-        let (r, _) = post_to(&["429 Slow\r\nretry-after: 60", "200 OK"]).await;
+        let r = post_to(&["429 Slow\r\nretry-after: 60", "200 OK"]).await;
         assert!(r.is_err());
     }
 
