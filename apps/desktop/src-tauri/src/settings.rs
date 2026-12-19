@@ -10,6 +10,9 @@ use kairo_providers::ProviderProfile;
 use kairo_safety::Policy;
 use serde::{Deserialize, Serialize};
 
+/// The languages Kairo listens for unless you choose others.
+pub const DEFAULT_LANGUAGES: &str = "en, hi";
+
 /// Everything the user can change in the Settings window.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(default)]
@@ -54,7 +57,8 @@ pub struct Settings {
     pub voice_profile: Option<String>,
     /// Speech-to-text model; empty means the provider's usual one.
     pub voice_model: String,
-    /// Language you speak, as a two-letter code ("en", "hi"); empty means detect it.
+    /// Languages you speak, as two-letter codes ("en", or "en, hi"). Empty
+    /// means [`DEFAULT_LANGUAGES`]; "auto" means any language.
     pub voice_language: String,
     /// How fast the agent's pointer moves: 1.0 = normal, lower is slower and easier to follow.
     pub cursor_speed: f32,
@@ -97,7 +101,7 @@ impl Default for Settings {
             session_memory: true,
             voice_profile: None,
             voice_model: String::new(),
-            voice_language: String::new(),
+            voice_language: DEFAULT_LANGUAGES.into(),
             cursor_speed: 1.0,
             confirm_timeout_secs: 10,
             policy: Policy::default(),
@@ -125,6 +129,8 @@ impl Settings {
                         s.voice_mode = "hold".into();
                         s.hold_to_talk_default = true;
                     }
+                    // Older files: empty used to mean "any language".
+                    s.voice_language = s.spoken_languages().to_string();
                     s
                 })
                 .map_err(|e| {
@@ -145,6 +151,14 @@ impl Settings {
         let json = serde_json::to_vec_pretty(self).map_err(std::io::Error::other)?;
         std::fs::write(&tmp, json)?;
         std::fs::rename(tmp, Self::path(dir))
+    }
+
+    /// The languages you speak, as written in Settings, or the default ones.
+    pub fn spoken_languages(&self) -> &str {
+        match self.voice_language.trim() {
+            "" => DEFAULT_LANGUAGES,
+            chosen => chosen,
+        }
     }
 
     /// The profile currently in use.
@@ -181,6 +195,19 @@ impl Settings {
 #[cfg(test)]
 mod hold_to_talk_tests {
     use super::*;
+
+    #[test]
+    fn english_and_hindi_unless_you_choose() {
+        let dir = std::env::temp_dir().join(format!("kairo-languages-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        assert_eq!(Settings::default().voice_language, "en, hi");
+        for (saved, want) in [("", "en, hi"), ("en", "en"), ("auto", "auto")] {
+            let json = format!(r#"{{"voice_language":"{saved}"}}"#);
+            std::fs::write(Settings::path(&dir), json).unwrap();
+            assert_eq!(Settings::load(&dir).unwrap().voice_language, want);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn older_settings_move_to_hold_to_talk_once() {

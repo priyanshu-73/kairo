@@ -336,6 +336,16 @@ pub fn whisper_languages(setting: &str) -> Vec<String> {
         .collect()
 }
 
+/// The one of `spoken` that `probability` rates highest.
+#[cfg(feature = "local-stt")]
+fn likeliest(spoken: &[String], probability: impl Fn(&str) -> Option<f32>) -> Option<&str> {
+    spoken
+        .iter()
+        .filter_map(|l| Some((l.as_str(), probability(l)?)))
+        .max_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(l, _)| l)
+}
+
 #[cfg(feature = "local-stt")]
 pub use local::LocalStt;
 
@@ -345,7 +355,7 @@ mod local {
 
     use whisper_rs::{FullParams, SamplingStrategy, WhisperContext, WhisperContextParameters};
 
-    use super::clean_transcript;
+    use super::{clean_transcript, likeliest};
     use crate::AudioError;
 
     /// A loaded Whisper model. Loading takes a moment; keep it and reuse it.
@@ -423,17 +433,19 @@ mod local {
             samples: &[f32],
             language: Option<&str>,
         ) -> Result<String, AudioError> {
-            self.transcribe_among(samples, language, &[])
+            self.transcribe_among(samples, language, &[], false)
         }
 
-        /// Like [`Self::transcribe`], but when Whisper detects the language
-        /// and it isn't one of `allowed` (when given), the speech is
+        /// Like [`Self::transcribe`], but with no `language` it is the
+        /// likeliest of `spoken` (when given), not of all 100 or so. With
+        /// `only_spoken`, speech that sounds most like another language is
         /// someone else's: nothing comes back.
         pub fn transcribe_among(
             &self,
             samples: &[f32],
             language: Option<&str>,
-            allowed: &[String],
+            spoken: &[String],
+            only_spoken: bool,
         ) -> Result<String, AudioError> {
             // Whisper needs at least a second of audio; pad short commands with quiet.
             let mut audio = samples.to_vec();
@@ -451,6 +463,23 @@ mod local {
             }
             let state = slot.as_mut().expect("just made");
             let secs = audio.len() as f32 / crate::SAMPLE_RATE as f32;
+            let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 8));
+            let mut language = language;
+            if language.is_none() && !spoken.is_empty() {
+                let detect = |e| AudioError(format!("speech model: {e}"));
+                state.pcm_to_mel(&audio, threads).map_err(detect)?;
+                let (top, probs) = state.lang_detect(0, threads).map_err(detect)?;
+                let top = whisper_rs::get_lang_str(top);
+                if only_spoken && top.is_some_and(|l| !spoken.iter().any(|s| s == l)) {
+                    // The language code only, never the words.
+                    tracing::info!(language = top, "ignored: other language");
+                    return Ok(String::new());
+                }
+                language = likeliest(spoken, |l| {
+                    let id = whisper_rs::get_lang_id(l)?;
+                    probs.get(usize::try_from(id).ok()?).copied()
+                });
+            }
             let mut p = FullParams::new(SamplingStrategy::Greedy { best_of: 1 });
             // Whisper always reads a 30 s window. Telling it how much is really
             // there makes a short command 4-6x faster with the same words.
@@ -458,7 +487,6 @@ mod local {
             // People speak ~3 words a second; a cap stops a stuck model from
             // repeating itself ("go to go to go to…") for seconds.
             p.set_max_tokens((secs * 8.0) as i32 + 16);
-            let threads = std::thread::available_parallelism().map_or(4, |n| n.get().clamp(1, 8));
             p.set_n_threads(threads as i32);
             p.set_language(Some(language.unwrap_or("auto")));
             p.set_translate(false);
@@ -474,14 +502,6 @@ mod local {
             state
                 .full(p, &audio)
                 .map_err(|e| AudioError(format!("speech model: {e}")))?;
-            if language.is_none() && !allowed.is_empty() {
-                let heard = whisper_rs::get_lang_str(state.full_lang_id_from_state());
-                if heard.is_some_and(|l| !allowed.iter().any(|a| a == l)) {
-                    // The language code only, never the words.
-                    tracing::info!(language = heard, "ignored: other language");
-                    return Ok(String::new());
-                }
-            }
             let mut text = String::new();
             for seg in state.as_iter() {
                 // A segment the model itself thinks is not speech is noise.
@@ -526,6 +546,21 @@ mod tests {
             clean_transcript("Open Microsoft Teams and send hi to Sumit."),
             "Open Microsoft Teams and send hi to Sumit."
         );
+    }
+
+    #[cfg(feature = "local-stt")]
+    #[test]
+    fn picks_the_likeliest_spoken_language() {
+        // Spanish scored highest overall, but you speak English and Hindi.
+        let p = |l: &str| match l {
+            "es" => Some(0.6),
+            "hi" => Some(0.3),
+            "en" => Some(0.1),
+            _ => None,
+        };
+        let spoken = whisper_languages("en, hi");
+        assert_eq!(super::likeliest(&spoken, p), Some("hi"));
+        assert_eq!(super::likeliest(&[], p), None);
     }
 
     #[test]

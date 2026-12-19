@@ -94,7 +94,7 @@ pnpm --filter @kairo/desktop tauri build   # make the installer (.deb on Linux, 
 .\scripts\build-windows.ps1 -Installer   # build the setup .exe
 ```
 
-Quit any running Kairo first. This build uses the same settings, keys and speech model as an installed Kairo.
+Quit any running Kairo before you start this one: only one runs at a time. This build uses the same settings, keys and speech model as an installed Kairo.
 
 ## Things that can go wrong
 

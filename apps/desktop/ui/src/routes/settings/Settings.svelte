@@ -345,8 +345,8 @@
 
         <div class="grid">
           <label>
-            Language you speak: one code such as en or hi. Leave empty to detect it (best if you mix Hindi and English).
-            <input bind:value={settings.voice_language} placeholder="detect" maxlength="8" />
+            Languages you speak: en, hi means English and Hindi. One code, such as en, is quickest; auto means any language.
+            <input bind:value={settings.voice_language} placeholder="en, hi" maxlength="24" />
           </label>
         </div>
         <label class="check">

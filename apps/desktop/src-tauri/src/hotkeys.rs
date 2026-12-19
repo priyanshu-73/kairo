@@ -44,8 +44,11 @@ async fn on_key(app: &AppHandle, pressed: Shortcut, key: ShortcutState, at: Inst
             // Voice on: hold to talk, tap to type.
             (true, ShortcutState::Pressed) => crate::voice::press(app, at).await,
             (true, ShortcutState::Released) => crate::voice::release(app, at),
-            (false, ShortcutState::Pressed) => windows::badge::toggle(app),
-            (false, ShortcutState::Released) => {}
+            (false, ShortcutState::Pressed) => {
+                crate::voice::press_while_off(at);
+                windows::badge::toggle(app);
+            }
+            (false, ShortcutState::Released) => crate::voice::release_while_off(app, at),
         }
     } else if key == ShortcutState::Pressed && kill.parse::<Shortcut>().is_ok_and(|s| s == pressed)
     {

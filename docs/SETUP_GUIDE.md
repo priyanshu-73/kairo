@@ -77,7 +77,8 @@ window. Kairo stops the moment you touch the mouse.
 - **Hold to talk** (recommended): hold the shortcut while you speak.
 - **Speech to text on this PC** (recommended): press **Download Small** once.
   Your voice never leaves the computer.
-- Set your language (`en`, `hi`, …) or leave it empty to detect it.
+- Kairo listens for **English and Hindi** (`en, hi`). If you speak something
+  else, change it. One language (`en`) is quickest; `auto` means any language.
 
 ## 6. Try it
 
