@@ -2,10 +2,13 @@
 //! one opens the badge's type-in panel (or, with voice on, hold it to talk),
 //! the other is the kill switch.
 //!
-//! Note for Wayland: some compositors (GNOME) don't let apps grab global
-//! shortcuts directly. There the user binds a system shortcut to run
-//! `kairo-desktop --toggle` instead (see docs/WAYLAND.md).
+//! On Wayland apps can't grab keys. There Kairo asks the desktop through the
+//! GlobalShortcuts portal ([`start_portal`]: KDE, Hyprland, GNOME 48+), which
+//! reports releases too, so hold-to-talk works. Where the desktop has no such
+//! portal, the user binds system shortcuts to `kairo-desktop --toggle` and
+//! `--stop` instead (see docs/WAYLAND.md).
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Instant;
 
 use tauri::{AppHandle, Manager, Wry};
@@ -34,26 +37,95 @@ pub fn plugin() -> tauri::plugin::TauriPlugin<Wry> {
 }
 
 async fn on_key(app: &AppHandle, pressed: Shortcut, key: ShortcutState, at: Instant) {
-    let (hotkey, kill, voice) = {
+    let (hotkey, kill) = {
         let state = app.state::<AppState>();
         let s = state.settings.lock().await;
-        (s.hotkey.clone(), s.kill_switch.clone(), s.voice_enabled)
+        (s.hotkey.clone(), s.kill_switch.clone())
     };
     if hotkey.parse::<Shortcut>().is_ok_and(|s| s == pressed) {
-        match (voice, key) {
-            // Voice on: hold to talk, tap to type.
-            (true, ShortcutState::Pressed) => crate::voice::press(app, at).await,
-            (true, ShortcutState::Released) => crate::voice::release(app, at),
-            (false, ShortcutState::Pressed) => {
-                crate::voice::press_while_off(at);
-                windows::badge::toggle(app);
-            }
-            (false, ShortcutState::Released) => crate::voice::release_while_off(app, at),
-        }
+        on_open_key(app, key == ShortcutState::Pressed, at).await;
     } else if key == ShortcutState::Pressed && kill.parse::<Shortcut>().is_ok_and(|s| s == pressed)
     {
         crate::commands::session::stop_now(app);
     }
+}
+
+/// The "open Kairo" shortcut went down (`down`) or up.
+async fn on_open_key(app: &AppHandle, down: bool, at: Instant) {
+    let voice = app.state::<AppState>().settings.lock().await.voice_enabled;
+    match (voice, down) {
+        // Voice on: hold to talk, tap to type.
+        (true, true) => crate::voice::press(app, at).await,
+        (true, false) => crate::voice::release(app, at),
+        (false, true) => {
+            crate::voice::press_while_off(at);
+            windows::badge::toggle(app);
+        }
+        (false, false) => crate::voice::release_while_off(app, at),
+    }
+}
+
+/// True once the desktop's GlobalShortcuts portal owns Kairo's shortcuts.
+/// Kairo then doesn't also grab them itself, or a press would count twice.
+static PORTAL_OWNS_KEYS: AtomicBool = AtomicBool::new(false);
+
+/// The app id Kairo registers with portals. It names the hidden
+/// `dev.kairo.desktop.desktop` file the Linux package installs.
+#[cfg(target_os = "linux")]
+const APP_ID: &str = "dev.kairo.desktop";
+
+/// On Wayland, ask the desktop for Kairo's two shortcuts through the
+/// GlobalShortcuts portal. The desktop shows a dialog the first time (and
+/// may suggest other keys). Without the portal nothing changes: the
+/// `--toggle` and `--stop` commands still work. Call it before any other
+/// portal use (see [`kairo_portal::shortcuts::bind`]).
+#[cfg(target_os = "linux")]
+pub fn start_portal(app: &AppHandle, hotkey: &str, kill_switch: &str) {
+    use kairo_core::platform::DisplayServer;
+    use kairo_portal::shortcuts::{bind, ShortcutEvent, ShortcutRequest};
+
+    if DisplayServer::detect() != DisplayServer::Wayland {
+        return;
+    }
+    let wanted = [
+        ShortcutRequest {
+            id: "open".into(),
+            description: "Open Kairo (hold to talk when voice is on)".into(),
+            keys: hotkey.into(),
+        },
+        ShortcutRequest {
+            id: "stop".into(),
+            description: "Stop Kairo".into(),
+            keys: kill_switch.into(),
+        },
+    ];
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        let mut events = match bind(APP_ID, &wanted).await {
+            Ok(rx) => rx,
+            Err(e) => {
+                tracing::info!(
+                    error = %e,
+                    "no desktop shortcuts: bind kairo-desktop --toggle and --stop instead (docs/WAYLAND.md)"
+                );
+                return;
+            }
+        };
+        PORTAL_OWNS_KEYS.store(true, Ordering::Relaxed);
+        let _ = app.global_shortcut().unregister_all();
+        tracing::info!("global shortcuts come from the desktop: hold-to-talk works");
+        while let Some(event) = events.recv().await {
+            let at = Instant::now();
+            match event {
+                ShortcutEvent::Pressed(id) if id == "open" => on_open_key(&app, true, at).await,
+                ShortcutEvent::Released(id) if id == "open" => on_open_key(&app, false, at).await,
+                ShortcutEvent::Pressed(id) if id == "stop" => {
+                    crate::commands::session::stop_now(&app)
+                }
+                _ => {}
+            }
+        }
+    });
 }
 
 /// Register both shortcuts. One that can't be read or is already taken by
@@ -61,6 +133,10 @@ async fn on_key(app: &AppHandle, pressed: Shortcut, key: ShortcutState, at: Inst
 /// shortcuts that failed are returned so the UI can tell the user.
 pub fn register(app: &AppHandle, hotkey: &str, kill_switch: &str) -> Vec<String> {
     let mut failed = Vec::new();
+    if PORTAL_OWNS_KEYS.load(Ordering::Relaxed) {
+        // The desktop handles the keys; change them in its settings.
+        return failed;
+    }
     for (name, keys) in [("open Kairo", hotkey), ("kill switch", kill_switch)] {
         let done =
             parse(keys).and_then(|s| app.global_shortcut().register(s).map_err(|e| e.to_string()));

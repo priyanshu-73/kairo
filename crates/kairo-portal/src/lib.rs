@@ -15,6 +15,9 @@
 //! On other platforms this crate compiles to nothing useful and every call
 //! returns `Unsupported`.
 
+pub mod pointer;
+pub mod shortcuts;
+
 #[cfg(target_os = "linux")]
 mod linux;
 #[cfg(target_os = "linux")]

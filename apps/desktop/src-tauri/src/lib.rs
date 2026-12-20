@@ -102,7 +102,7 @@ pub fn run() {
             };
             match kairo_input::start_watching(&state.human) {
                 Ok(true) => tracing::info!(
-                    "human-input watcher running: your mouse/keyboard interrupts Kairo"
+                    "human-input watcher running: your mouse (and on X11 and Windows, keyboard) interrupts Kairo"
                 ),
                 Ok(false) => tracing::warn!(
                     "this desktop doesn't let apps watch input; use the kill switch to stop Kairo"
@@ -124,6 +124,8 @@ pub fn run() {
             tray::create(app.handle())?;
             windows::overlay::cover_all_monitors(app.handle())?;
             let failed = hotkeys::register(app.handle(), &hotkey, &kill_switch);
+            #[cfg(target_os = "linux")]
+            hotkeys::start_portal(app.handle(), &hotkey, &kill_switch);
 
             // The badge is always there; setup opens until it is finished.
             windows::badge::init(app.handle());

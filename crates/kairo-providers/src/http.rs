@@ -94,6 +94,24 @@ impl Http {
     /// A short hiccup (a busy or restarting server, a failed connection) is
     /// tried again, so it doesn't end the whole task.
     pub async fn post(&self, path: &str, body: &Value, extra: &[(&str, String)]) -> Result<Value> {
+        let resp = self.send(path, body, extra).await?;
+        let text = resp
+            .text()
+            .await
+            .map_err(|e| Error::Provider(e.to_string()))?;
+        serde_json::from_str(&text)
+            .map_err(|e| Error::Provider(format!("unexpected response: {e}")))
+    }
+
+    /// POST JSON and return the successful response before reading its
+    /// body (for streamed replies). Hiccups are tried again as in [`Self::post`];
+    /// a failure becomes a sentence a person can act on.
+    pub async fn send(
+        &self,
+        path: &str,
+        body: &Value,
+        extra: &[(&str, String)],
+    ) -> Result<reqwest::Response> {
         let url = self.url(path);
         let mut waits = RETRY_WAITS.iter();
         let resp = loop {
@@ -124,19 +142,18 @@ impl Http {
             }
         };
         let status = resp.status();
+        if status.is_success() {
+            return Ok(resp);
+        }
         let text = resp
             .text()
             .await
             .map_err(|e| Error::Provider(e.to_string()))?;
-        if !status.is_success() {
-            let model = body.get("model").and_then(Value::as_str);
-            return Err(Error::Provider(match (status.as_u16(), model) {
-                (404, Some(model)) => model_not_found(model, &text),
-                (code, _) => explain(code, &text),
-            }));
-        }
-        serde_json::from_str(&text)
-            .map_err(|e| Error::Provider(format!("unexpected response: {e}")))
+        let model = body.get("model").and_then(Value::as_str);
+        Err(Error::Provider(match (status.as_u16(), model) {
+            (404, Some(model)) => model_not_found(model, &text),
+            (code, _) => explain(code, &text),
+        }))
     }
 
     /// POST a raw body (e.g. multipart audio), return JSON.

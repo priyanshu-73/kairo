@@ -23,6 +23,7 @@ pub mod pricing;
 pub mod profile;
 pub mod prompt;
 pub mod realtime;
+pub mod sse;
 pub mod transcribe;
 
 use kairo_core::ports::ModelProvider;
