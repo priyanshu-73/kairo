@@ -2721,7 +2721,7 @@ dependencies = [
 name = "kairo-entitlements"
 version = "0.1.1"
 dependencies = [
- "base64 0.22.1",
+ "base64 0.23.1",
  "ed25519-dalek",
  "serde",
  "serde_json",
@@ -2793,7 +2793,7 @@ name = "kairo-providers"
 version = "0.1.1"
 dependencies = [
  "async-trait",
- "base64 0.22.1",
+ "base64 0.23.1",
  "futures-util",
  "kairo-core",
  "kairo-keys",
