@@ -6,7 +6,7 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 - **Forgives the AI's JSON slips.** A reply with a quote inside a text that isn't escaped, a trailing comma, a line break inside a text, `"finished": "true"`, or a single step not in a list used to be thrown away whole; three of those ended the task ("The AI kept replying without doing anything"). Kairo now repairs these and does the steps. The log names the kind of slip (syntax, data) and where, never the reply itself.
 
-- **No more silent waits for a busy AI.** A hosted AI service that hasn't answered in 35 s is asked again (free tiers sometimes leave a request stuck in a queue; one task once waited 42 s for nothing). After a second try Kairo stops and says the service is busy, instead of waiting up to 5 minutes. Servers on your computer or network (Ollama, LM Studio, a GPU box) still get all the time they need.
+- **No more silent waits for a busy AI.** Replies from hosted AI services now stream in. If not even the start of a reply arrives within 35 s, the request is stuck in the service's queue (free tiers do this; one task once waited 42 s for nothing), so Kairo asks again, and after a second try says the service is busy instead of waiting up to 5 minutes. A reply that has started is never cut off, so models that think for a long time still finish. Servers on your computer or network (Ollama, LM Studio, a GPU box) still get all the time they need.
 
 - **Catches loops that change their order.** The stuck check now treats the same keys or clicks with waits, an Escape or a few extra steps mixed in as the same try (a model once cycled Super+Up/Right/Down/Left in new orders for 1.5 minutes). The AI is also told the window shortcuts (Super+Shift+Left/Right moves a window to the other monitor) and to stop after two failed tries.
 - **Faster key presses.** A wait the AI adds after a plain key (arrows, Tab, Super+Left) or after typing is cut to 0.3 s; after a click, Enter or a Ctrl/Alt shortcut it stays at most 1 s.
@@ -15,7 +15,12 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 - **Much less work while idle on Wayland.** Kairo copied every screen frame it was sent (about 8 MB each at 1080p, up to 30 times a second) even when nothing was asking for one. It now keeps the newest frame where it is and copies it only when it actually needs a screenshot.
 - **No more clicks in the wrong place.** A point outside every screen used to land on the first screen. Kairo now refuses it, unless it is only 1 or 2 pixels off the edge, and the AI can try again.
 - **A stop command for Wayland.** `kairo-desktop --stop` stops Kairo like the kill switch. Bind it to a shortcut on desktops that don't give apps global shortcuts, such as GNOME.
-- **Docs:** on Wayland, moving the mouse does not stop Kairo, and Sway and Hyprland can share the screen but not mouse and keyboard ([docs/WAYLAND.md](docs/WAYLAND.md)).
+- **A clear message for models that can't see.** A text-only model (such as a coding model) used to fail with the server's own wording ("multimodal processing is not enabled"). Kairo now says the model can't see images and names ones that can.
+- **Moving the mouse stops Kairo on Wayland** (GNOME and KDE), as it already did on X11 and Windows. The screen-sharing portal now reports where the pointer is; a pointer somewhere Kairo didn't put it means you moved it. Kairo draws the pointer into its screenshots itself, and pointer moves start from where the pointer really is. Typing still doesn't stop Kairo on Wayland.
+- **Hold-to-talk on Wayland.** Kairo asks the desktop for its shortcuts through the GlobalShortcuts portal (KDE, Hyprland, GNOME 48+), which reports releases too. The desktop shows a dialog the first time.
+- **No overlapping screens with mixed scaling.** On Wayland, a 2x laptop next to a 1x monitor could make the two screens overlap in Kairo's coordinates, so a click meant for one landed on the other. Screens now never overlap.
+- **Sway and Hyprland get the screen at least.** Their portals can't control mouse and keyboard, and Kairo used to fail to open there at all. It now shares the screen only and says why it can't click or type.
+- **Docs:** stopping Kairo on Wayland, shortcuts per desktop, and which desktops support what ([docs/WAYLAND.md](docs/WAYLAND.md)).
 
 ## [0.1.0] - 2026-12-18
 

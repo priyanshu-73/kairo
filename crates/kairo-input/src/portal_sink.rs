@@ -16,7 +16,7 @@ use crate::{glide, InputOptions};
 /// Mouse and keyboard through xdg-desktop-portal.
 pub struct PortalSink {
     opts: InputOptions,
-    /// Where we last put the pointer (Wayland won't tell us).
+    /// Where we last put the pointer, for desktops that don't report it.
     last: Mutex<Option<Point>>,
 }
 
@@ -32,7 +32,10 @@ impl PortalSink {
     async fn move_to(&self, s: &PortalSession, to: Point) -> Result<()> {
         let mut last = self.last.lock().await;
         let steps = (self.opts.move_duration.as_millis() / 12) as u32;
-        match *last {
+        // Glide from where the pointer really is (you may have moved it),
+        // when the desktop reports it; otherwise from where Kairo left it.
+        let from = kairo_portal::pointer::pointer().or(*last);
+        match from {
             Some(from) if steps > 1 => {
                 let pause = self.opts.move_duration / steps;
                 for (x, y) in glide((from.x, from.y), (to.x, to.y), steps) {

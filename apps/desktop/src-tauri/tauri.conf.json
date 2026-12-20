@@ -96,7 +96,10 @@
           "libasound2t64 | libasound2",
           "xdg-desktop-portal"
         ],
-        "section": "utils"
+        "section": "utils",
+        "files": {
+          "/usr/share/applications/dev.kairo.desktop.desktop": "linux/dev.kairo.desktop.desktop"
+        }
       }
     }
   }

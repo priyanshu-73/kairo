@@ -10,7 +10,7 @@
 //! |---|---|---|
 //! | Windows | `enigo` (SendInput) | low-level hooks, skipping events flagged *injected* |
 //! | X11 | `enigo` (XTest) | XInput2 raw events, skipping the XTEST devices |
-//! | Wayland | RemoteDesktop portal (`kairo-portal`) | not available to apps (kill switch only) |
+//! | Wayland | RemoteDesktop portal (`kairo-portal`) | the mouse only: the screen-sharing portal reports the pointer, and a pointer Kairo didn't move means you did |
 
 pub mod keys;
 
@@ -78,11 +78,15 @@ pub fn init_platform() {
 }
 
 /// Start the platform hook that feeds `watcher`. Returns `Ok(false)` where
-/// the platform doesn't allow it (Wayland): Kairo then relies on the kill switch.
+/// the platform doesn't allow it: Kairo then relies on the kill switch. On
+/// Wayland only the mouse is noticed, and only once the portal session is
+/// open and reports the pointer (GNOME and KDE do).
 pub fn start_watching(watcher: &HumanWatcher) -> Result<bool> {
     match DisplayServer::detect() {
         #[cfg(target_os = "linux")]
         DisplayServer::X11 => watch::x11::spawn(watcher.clone()).map(|()| true),
+        #[cfg(all(target_os = "linux", feature = "wayland"))]
+        DisplayServer::Wayland => watch::wayland::spawn(watcher.clone()).map(|()| true),
         #[cfg(windows)]
         DisplayServer::Windows => watch::windows::spawn(watcher.clone()).map(|()| true),
         _ => Ok(false),

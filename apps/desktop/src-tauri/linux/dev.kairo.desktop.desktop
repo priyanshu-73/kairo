@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kairo
+Comment=Tell your computer what to do. Watch it happen.
+Exec=kairo-desktop
+Icon=kairo-desktop
+Terminal=false
+# Kairo's id for desktop portals (global shortcuts on GNOME need one).
+# The visible launcher is Kairo.desktop; this copy stays out of menus.
+NoDisplay=true

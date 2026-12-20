@@ -42,6 +42,7 @@ tracing.workspace = true
 # Linux only: lets the badge window shrink below GTK's 200×200 default (see windows/badge.rs).
 [target.'cfg(target_os = "linux")'.dependencies]
 gtk = "0.19"
+kairo-portal.workspace = true
 
 [lints]
 workspace = true

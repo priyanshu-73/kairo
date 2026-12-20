@@ -151,13 +151,32 @@ impl Compat {
         if sees {
             return Ok(());
         }
-        Err(Error::Provider(format!(
-            "\"{}\" can't see images (it's a text-only model), so Kairo would be clicking blind. \
-             Choose a vision model, for example qwen2.5vl:7b, gemma3:12b or llama3.2-vision \
-             (`ollama pull qwen2.5vl:7b`), or a hosted one such as Qwen3-VL.",
-            self.profile.model
-        )))
+        Err(text_only(&self.profile.model))
     }
+}
+
+/// The error for a model that can't look at screenshots.
+fn text_only(model: &str) -> Error {
+    Error::Provider(format!(
+        "\"{model}\" can't see images (it's a text-only model), and Kairo needs to see the \
+         screen. Pick a model that can see images in Settings: on NVIDIA \
+         qwen/qwen4-35b-a3b or moonshotai/kimi-k3.1-pro; on Ollama qwen2.5vl:7b, gemma3:12b or \
+         llama3.2-vision (`ollama pull qwen2.5vl:7b`)."
+    ))
+}
+
+/// Does this server error mean "this model doesn't take images"? Servers
+/// word it differently (vLLM: "multimodal processing is not enabled",
+/// OpenAI-style: "image input is not supported", …).
+fn images_refused(message: &str) -> bool {
+    let m = message.to_ascii_lowercase();
+    m.contains("multimodal")
+        || m.contains("image input")
+        || m.contains("image_url")
+        || m.contains("does not support image")
+        || m.contains("doesn't support image")
+        || m.contains("images are not supported")
+        || m.contains("vision is not supported")
 }
 
 /// Tool-calling prompt plus the JSON protocol.
@@ -576,35 +595,124 @@ impl JsonProtocol {
     }
 }
 
-/// A hosted model that hasn't answered in this long is usually stuck in the
-/// provider's queue (free tiers do this at busy times): asking again is
-/// faster than waiting. Normal replies take 2-10 s.
-const SLOW_REPLY: std::time::Duration = std::time::Duration::from_secs(35);
+/// A hosted model that hasn't *started* answering in this long is usually
+/// stuck in the provider's queue (free tiers do this at busy times): asking
+/// again is faster than waiting. Replies stream in, and the first piece
+/// normally comes within 1-10 s, even from models that think for a long time.
+const NO_START: std::time::Duration = std::time::Duration::from_secs(35);
+
+/// Once a reply has started, how long it may pause before Kairo gives up.
+const STALLED: std::time::Duration = std::time::Duration::from_secs(60);
+
+/// Why a streamed turn didn't produce a reply.
+enum StreamFail {
+    /// Nothing arrived in [`NO_START`]: probably stuck in a queue.
+    NoStart,
+    /// Anything else, as a normal error.
+    Error(Error),
+}
 
 impl CompatSession {
-    /// Send one model turn. A hosted server that doesn't answer in
-    /// `SLOW_REPLY` is asked once more; local servers get all the time they
+    /// Send one model turn. Hosted servers stream the reply, so one that
+    /// doesn't even start in `NO_START` is asked once more, while a reply that
+    /// is coming in is never cut off. Local servers get all the time they
     /// need (a big model on a CPU can take minutes).
     async fn post_turn(&self, body: &Value) -> Result<Value> {
         if self.http.is_local() {
             return self.http.post("/chat/completions", body, &[]).await;
         }
+        self.streamed_turn(body).await
+    }
+
+    /// [`Self::post_turn`] for hosted servers: streamed, with one more try
+    /// when the reply doesn't start.
+    async fn streamed_turn(&self, body: &Value) -> Result<Value> {
+        let mut streamed = body.clone();
+        streamed["stream"] = json!(true);
+        streamed["stream_options"] = json!({ "include_usage": true });
         for attempt in 1..=2u32 {
-            match tokio::time::timeout(SLOW_REPLY, self.http.post("/chat/completions", body, &[]))
-                .await
-            {
-                Ok(r) => return r,
-                Err(_) => tracing::warn!(
+            match self.stream_turn(&streamed).await {
+                Ok(reply) => return Ok(reply),
+                Err(StreamFail::NoStart) => tracing::warn!(
                     attempt,
-                    waited_s = SLOW_REPLY.as_secs(),
-                    "the AI didn't answer in time; asking again"
+                    waited_s = NO_START.as_secs(),
+                    "the AI didn't start answering; asking again"
                 ),
+                Err(StreamFail::Error(e)) => {
+                    let msg = e.to_string();
+                    let refused = msg.contains("(HTTP 400)") || msg.contains("(HTTP 422)");
+                    if refused && msg.to_ascii_lowercase().contains("stream") {
+                        // This server can't stream: ask the plain way.
+                        tracing::info!("server refused a streamed reply; asking without streaming");
+                        return self.http.post("/chat/completions", body, &[]).await;
+                    }
+                    return Err(e);
+                }
             }
         }
         Err(Error::Provider(format!(
-            "The AI service didn't answer in {} s, so it is probably busy. Try again in a moment, or pick another model in Settings.",
-            2 * SLOW_REPLY.as_secs()
+            "The AI service didn't start answering in {} s, so it is probably busy. Try again in a moment, or pick another model in Settings.",
+            NO_START.as_secs()
         )))
+    }
+
+    /// One streamed request: wait up to `NO_START` for its first piece, then
+    /// read on as long as pieces keep coming.
+    async fn stream_turn(&self, body: &Value) -> std::result::Result<Value, StreamFail> {
+        let start = async {
+            let mut resp = self.http.send("/chat/completions", body, &[]).await?;
+            let sse = resp
+                .headers()
+                .get(reqwest::header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok())
+                .is_some_and(|v| v.contains("event-stream"));
+            let first = resp
+                .chunk()
+                .await
+                .map_err(|e| Error::Provider(format!("the AI's reply broke off: {e}")))?;
+            Ok::<_, Error>((resp, sse, first))
+        };
+        let (mut resp, sse, first) = match tokio::time::timeout(NO_START, start).await {
+            Err(_) => return Err(StreamFail::NoStart),
+            Ok(Err(e)) => return Err(StreamFail::Error(e)),
+            Ok(Ok(x)) => x,
+        };
+        let fail = |e: Error| StreamFail::Error(e);
+        if !sse {
+            // The server ignored "stream" and sent one normal reply.
+            let mut bytes = first.map(|b| b.to_vec()).unwrap_or_default();
+            while let Some(more) = resp
+                .chunk()
+                .await
+                .map_err(|e| fail(Error::Provider(e.to_string())))?
+            {
+                bytes.extend_from_slice(&more);
+            }
+            return serde_json::from_slice(&bytes)
+                .map_err(|e| fail(Error::Provider(format!("unexpected response: {e}"))));
+        }
+        let mut reply = crate::sse::ChatStream::default();
+        if let Some(b) = first {
+            reply.feed(&b).map_err(fail)?;
+        }
+        while !reply.is_done() {
+            match tokio::time::timeout(STALLED, resp.chunk()).await {
+                Err(_) => {
+                    return Err(fail(Error::Provider(format!(
+                        "the AI stopped in the middle of its reply (nothing for {} s)",
+                        STALLED.as_secs()
+                    ))))
+                }
+                Ok(Err(e)) => {
+                    return Err(fail(Error::Provider(format!(
+                        "the AI's reply broke off: {e}"
+                    ))))
+                }
+                Ok(Ok(None)) => break,
+                Ok(Ok(Some(b))) => reply.feed(&b).map_err(fail)?,
+            }
+        }
+        reply.finish().map_err(fail)
     }
 }
 
@@ -648,6 +756,9 @@ impl ProviderSession for CompatSession {
             Ok(r) => r,
             Err(e) => {
                 self.messages.pop();
+                if obs.screenshot.is_some() && images_refused(&e.to_string()) {
+                    return Err(text_only(&self.model));
+                }
                 return Err(e);
             }
         };
@@ -815,5 +926,134 @@ mod vision_tests {
         assert!(name_suggests_vision("qwen2.5vl:7b"));
         assert!(name_suggests_vision("llama3.2-vision:11b"));
         assert!(!name_suggests_vision("qwen2.5:7b-instruct"));
+    }
+}
+
+#[cfg(test)]
+mod streaming_tests {
+    use super::*;
+    use crate::profile::{CoordSpace, ProviderKind, ProviderProfile};
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    /// A tiny server: each connection gets the next answer, sent in pieces
+    /// with `pause` between them.
+    async fn session(
+        answers: Vec<Vec<String>>,
+        pause: std::time::Duration,
+    ) -> (CompatSession, tokio::task::JoinHandle<()>) {
+        let l = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let profile = ProviderProfile {
+            base_url: Some(format!("http://{}", l.local_addr().unwrap())),
+            ..ProviderProfile::preset(ProviderKind::OpenAiCompatible)
+        };
+        let server = tokio::spawn(async move {
+            for pieces in answers {
+                let (mut s, _) = l.accept().await.unwrap();
+                let mut buf = [0u8; 65536];
+                let _ = s.read(&mut buf).await;
+                for p in pieces {
+                    s.write_all(p.as_bytes()).await.unwrap();
+                    s.flush().await.unwrap();
+                    tokio::time::sleep(pause).await;
+                }
+                s.shutdown().await.unwrap();
+                while matches!(s.read(&mut buf).await, Ok(1..)) {}
+            }
+        });
+        let session = CompatSession {
+            http: Http::new(&profile, None).unwrap(),
+            model: "m".into(),
+            no_think: false,
+            proto: JsonProtocol::new(CoordSpace::Auto),
+            messages: Vec::new(),
+        };
+        (session, server)
+    }
+
+    fn sse_head() -> String {
+        "HTTP/1.1 200 OK\r\ncontent-type: text/event-stream\r\nconnection: close\r\n\r\n".into()
+    }
+
+    fn piece(text: &str) -> String {
+        format!(
+            "data: {}\n\n",
+            json!({ "choices": [{ "delta": { "content": text } }] })
+        )
+    }
+
+    #[tokio::test]
+    async fn a_slow_but_flowing_reply_is_never_cut_off() {
+        let answer = vec![
+            sse_head(),
+            piece("{\"steps\":"),
+            piece("[]}"),
+            "data: [DONE]\n\n".into(),
+        ];
+        let (s, server) = session(vec![answer], std::time::Duration::from_millis(300)).await;
+        let r = s.streamed_turn(&json!({ "model": "m" })).await.unwrap();
+        server.abort();
+        assert_eq!(r["choices"][0]["message"]["content"], "{\"steps\":[]}");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_ignores_streaming_still_works() {
+        let body = r#"{"choices":[{"message":{"content":"hi"}}]}"#;
+        let answer = vec![format!(
+            "HTTP/1.1 200 OK\r\ncontent-type: application/json\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{body}",
+            body.len()
+        )];
+        let (s, server) = session(vec![answer], std::time::Duration::ZERO).await;
+        let r = s.streamed_turn(&json!({ "model": "m" })).await.unwrap();
+        server.abort();
+        assert_eq!(r["choices"][0]["message"]["content"], "hi");
+    }
+
+    #[tokio::test]
+    async fn a_server_that_refuses_streaming_is_asked_plainly() {
+        let no = r#"{"error":{"message":"stream is not supported"}}"#;
+        let ok = r#"{"choices":[{"message":{"content":"plain"}}]}"#;
+        let answers = vec![
+            vec![format!(
+                "HTTP/1.1 400 Bad Request\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{no}",
+                no.len()
+            )],
+            vec![format!(
+                "HTTP/1.1 200 OK\r\ncontent-length: {}\r\nconnection: close\r\n\r\n{ok}",
+                ok.len()
+            )],
+        ];
+        let (s, server) = session(answers, std::time::Duration::ZERO).await;
+        let r = s.streamed_turn(&json!({ "model": "m" })).await.unwrap();
+        server.abort();
+        assert_eq!(r["choices"][0]["message"]["content"], "plain");
+    }
+}
+
+#[cfg(test)]
+mod text_only_tests {
+    use super::{images_refused, text_only};
+
+    #[test]
+    fn servers_refusing_images_are_recognised() {
+        for m in [
+            "the AI service stopped with an error while answering: Received multimodal data but multimodal processing is not enabled. Use --enable-multimodal flag to enable multimodal processing.",
+            "the provider rejected the request (HTTP 400): Image input is not supported for this model",
+            "the provider rejected the request (HTTP 400): this model does not support image_url content",
+        ] {
+            assert!(images_refused(m), "{m}");
+        }
+        for m in [
+            "the AI service is having trouble on its side (not Kairo) (HTTP 503)",
+            "the API key was rejected (HTTP 401)",
+        ] {
+            assert!(!images_refused(m), "{m}");
+        }
+    }
+
+    #[test]
+    fn the_message_names_the_model_and_what_to_pick() {
+        let m = text_only("poolside/laguna-xs-2.1").to_string();
+        assert!(m.contains("poolside/laguna-xs-2.1"));
+        assert!(m.contains("qwen/qwen4-35b-a3b"));
     }
 }
