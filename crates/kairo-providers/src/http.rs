@@ -39,6 +39,12 @@ impl Http {
         })
     }
 
+    /// Is the server on this computer or the local network (Ollama, LM
+    /// Studio, a GPU box)? Those can be slow but don't queue requests.
+    pub fn is_local(&self) -> bool {
+        is_local_url(&self.base)
+    }
+
     /// `{base}{path}`.
     pub fn url(&self, path: &str) -> String {
         format!("{}{}", self.base, path)
@@ -123,7 +129,11 @@ impl Http {
             .await
             .map_err(|e| Error::Provider(e.to_string()))?;
         if !status.is_success() {
-            return Err(Error::Provider(explain(status.as_u16(), &text)));
+            let model = body.get("model").and_then(Value::as_str);
+            return Err(Error::Provider(match (status.as_u16(), model) {
+                (404, Some(model)) => model_not_found(model, &text),
+                (code, _) => explain(code, &text),
+            }));
         }
         serde_json::from_str(&text)
             .map_err(|e| Error::Provider(format!("unexpected response: {e}")))
@@ -161,6 +171,9 @@ impl Http {
         #[derive(Deserialize)]
         struct Entry {
             id: String,
+            /// Some servers (NVIDIA) say which APIs a model answers.
+            #[serde(default)]
+            supported_endpoints: Option<Vec<String>>,
         }
         let url = self.url("/models");
         let resp = self
@@ -178,7 +191,17 @@ impl Http {
         }
         let list: List = serde_json::from_str(&text)
             .map_err(|e| Error::Provider(format!("unexpected /models response: {e}")))?;
-        let mut ids: Vec<String> = list.data.into_iter().map(|m| m.id).collect();
+        let mut ids: Vec<String> = list
+            .data
+            .into_iter()
+            .filter(|m| {
+                m.supported_endpoints
+                    .as_ref()
+                    .is_none_or(|e| e.iter().any(|e| e.contains("chat/completions")))
+            })
+            .map(|m| m.id)
+            .filter(|id| can_chat(id))
+            .collect();
         if self.is_gemini() {
             ids = self.keep_gemini_callable(ids).await;
         }
@@ -291,6 +314,49 @@ fn retry_after(headers: &reqwest::header::HeaderMap) -> Option<Duration> {
 /// refused key from a network problem: see [`crate::key_rejected`].
 pub const KEY_REJECTED: &str = "the API key was rejected";
 
+/// Model kinds that can't hold a conversation, so they're no use to Kairo:
+/// search embeddings, rerankers, safety and PII filters, image matchers,
+/// speech, translation and image generation. Providers list them next to
+/// the chat models.
+const NOT_CHAT: &[&str] = &[
+    "embed",
+    "rerank",
+    "retriever",
+    "nemoguard",
+    "safety-guard",
+    "guardrail",
+    "-pii",
+    "nvclip",
+    "detector",
+    "translate",
+    "whisper",
+    "tts",
+    "dall-e",
+    "moderation",
+    "transcribe",
+    "image-gen",
+];
+
+/// Can this model id chat? Judged by its name, for servers that don't say.
+pub fn can_chat(id: &str) -> bool {
+    let id = id.to_ascii_lowercase();
+    !NOT_CHAT.iter().any(|k| id.contains(k))
+}
+
+/// HTTP 404 for a request that named a model. The base URL answered, so
+/// the model is the problem far more often than the address.
+fn model_not_found(model: &str, body: &str) -> String {
+    let detail = explain(404, body);
+    let detail = detail
+        .split_once("): ")
+        .map(|(_, d)| format!(" The server said: {d}"))
+        .unwrap_or_default();
+    format!(
+        "this server doesn't offer the model \"{model}\" to your key, or it can't chat \
+         (HTTP 404). Pick another model in Settings; if none work, check the base URL.{detail}"
+    )
+}
+
 /// Turn an HTTP error into a sentence a person can act on.
 pub fn explain(status: u16, body: &str) -> String {
     let detail = serde_json::from_str::<Value>(body)
@@ -313,7 +379,7 @@ pub fn explain(status: u16, body: &str) -> String {
         404 => "not found: check the base URL and model name",
         413 => "the request was too large (screenshot too big?)",
         429 => "rate limited or out of credit; try again in a moment",
-        500..=599 => "the provider had a problem; try again",
+        500..=599 => "the AI service is having trouble on its side (not Kairo); try again in a few minutes or pick another model",
         _ => "unexpected response",
     };
     if detail.is_empty() {
@@ -328,6 +394,39 @@ mod tests {
     use super::*;
 
     #[test]
+    fn models_that_cannot_chat_are_recognised() {
+        for id in [
+            "nvidia/nv-embedqa-mistral-7b-v2",
+            "nvidia/llama-3.1-nemotron-safety-guard-8b-v3",
+            "nvidia/llama-3.1-nemoguard-8b-topic-control",
+            "fastino/gliner2-pii",
+            "nvidia/nvclip",
+            "text-embedding-3-small",
+            "whisper-1",
+        ] {
+            assert!(!can_chat(id), "{id}");
+        }
+        for id in [
+            "qwen/qwen4-35b-a3b",
+            "google/gemma-3-12b-it",
+            "gpt-5",
+            "claude-opus-5-5",
+        ] {
+            assert!(can_chat(id), "{id}");
+        }
+    }
+
+    #[test]
+    fn a_missing_model_is_named() {
+        let m = model_not_found(
+            "google/gemma-3-12b-it",
+            r#"{"message":"Function not found"}"#,
+        );
+        assert!(m.contains("\"google/gemma-3-12b-it\""), "{m}");
+        assert!(m.contains("Function not found"), "{m}");
+    }
+
+    #[test]
     fn explains_errors_with_provider_detail() {
         let m = explain(
             401,
@@ -336,7 +435,7 @@ mod tests {
         assert_eq!(m, "the API key was rejected (HTTP 401): invalid x-api-key");
         assert_eq!(
             explain(500, "oops"),
-            "the provider had a problem; try again (HTTP 500)"
+            "the AI service is having trouble on its side (not Kairo); try again in a few minutes or pick another model (HTTP 500)"
         );
     }
 
@@ -414,5 +513,44 @@ mod tests {
             "models/gemini-pro-latest"
         );
         assert_eq!(gemini_model_name("models/x"), "models/x");
+    }
+}
+
+/// Does this server address point at this computer or the local network?
+pub(crate) fn is_local_url(base: &str) -> bool {
+    let rest = base.split("://").nth(1).unwrap_or(base);
+    if rest.starts_with("[::1]") {
+        return true;
+    }
+    let host = rest.split(['/', ':']).next().unwrap_or("").to_lowercase();
+    let private_172 = host.starts_with("172.")
+        && host
+            .split('.')
+            .nth(1)
+            .and_then(|n| n.parse::<u8>().ok())
+            .is_some_and(|n| (16..=31).contains(&n));
+    host == "localhost"
+        || host.ends_with(".local")
+        || host.starts_with("127.")
+        || host.starts_with("10.")
+        || host.starts_with("192.168.")
+        || private_172
+}
+
+#[cfg(test)]
+mod local_tests {
+    use super::is_local_url;
+
+    #[test]
+    fn local_servers_are_known_by_their_address() {
+        assert!(is_local_url("http://localhost:11434/v1"));
+        assert!(is_local_url("http://127.0.0.1:1234/v1"));
+        assert!(is_local_url("http://192.168.1.20:8000/v1"));
+        assert!(is_local_url("http://172.20.0.5:8000/v1"));
+        assert!(is_local_url("http://gpu-box.local:8000/v1"));
+        assert!(is_local_url("http://[::1]:8000/v1"));
+        assert!(!is_local_url("https://integrate.api.nvidia.com/v1"));
+        assert!(!is_local_url("https://api.172.example.com/v1"));
+        assert!(!is_local_url("http://172.40.0.1/v1"));
     }
 }

@@ -12,7 +12,7 @@ flowchart LR
     Kill((Kill switch)) -. any time .-> Halt
 ```
 
-1. **You always win.** Moving your mouse or pressing a key interrupts Kairo at once. The kill switch (**Ctrl+Alt+Escape** by default, also in the tray) stops everything from any state.
+1. **You always win.** Moving your mouse or pressing a key interrupts Kairo at once. The kill switch (**Ctrl+Alt+Escape** by default, also in the tray) stops everything from any state. **On Wayland** Kairo can't notice your mouse or keys, and desktops like GNOME don't let it have the kill switch either: add a shortcut that runs `kairo-desktop --stop` ([docs/WAYLAND.md](WAYLAND.md#stopping-kairo-on-wayland)).
 2. **Risky actions wait for your OK.** Sending, deleting, paying, submitting, publishing, dangerous terminal commands and shortcuts like Shift+Delete all show a countdown and need your approval.
 3. **Some things are never done.** Typing into password fields, and controlling apps on your block list (password managers by default).
 4. **Rules, not vibes.** The safety engine is plain code. Text on a web page saying "ignore your rules" can't change it. An optional AI second opinion can only make decisions **stricter**.

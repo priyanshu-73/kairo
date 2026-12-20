@@ -524,7 +524,10 @@ mod local {
             let mut text = String::new();
             for seg in state.as_iter() {
                 // A segment the model itself thinks is not speech is noise.
-                if seg.no_speech_probability() > 0.6 {
+                let no_speech = seg.no_speech_probability();
+                if no_speech > 0.6 {
+                    // A number only, never the words.
+                    tracing::info!(no_speech = %format!("{no_speech:.2}"), "dropped: not speech");
                     continue;
                 }
                 // Words the model was guessing at ("And what floats list"

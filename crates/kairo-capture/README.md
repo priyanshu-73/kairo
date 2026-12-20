@@ -60,7 +60,7 @@ cargo run -p kairo-probe -- displays   # list monitors (works from M1)
 
 - **Problem** (X11): "your screen looks blank". **Why**: the screen is asleep (blanked after idle) or locked. A blanked screen really is black to every app. **Fix**: wake the screen. If it's clearly on and this still happens, your compositor hides pixels from X11: set `KAIRO_X11_CAPTURE=portal` and approve the "Share your screen" dialog once.
 - **Problem** (Wayland): the dialog appears every time. **Why**: your portal backend ignores restore tokens. **Fix**: see [docs/WAYLAND.md](../../docs/WAYLAND.md).
-- **Problem** (Wayland): black frames. **Why**: the portal backend for your desktop is missing. **Fix**: install `xdg-desktop-portal-gnome`, `-kde` or `-wlr`, to match your desktop.
+- **Problem** (Wayland): black frames. **Why**: the portal backend for your desktop is missing. **Fix**: install `xdg-desktop-portal-gnome` or `-kde` (or `-wlr` / `-hyprland` for screen only, see [docs/WAYLAND.md](../../docs/WAYLAND.md)), to match your desktop.
 - **Problem**: unusual X11 colour depth. **Why**: only 24/32-bit screens are supported. **Fix**: use a 24-bit display mode, which is the default almost everywhere.
 
 ## Words to know

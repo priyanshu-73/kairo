@@ -41,10 +41,13 @@ pub fn run() {
 
     tauri::Builder::default()
         // Must be first: launching Kairo again just brings up its window.
-        // `kairo-desktop --toggle` opens or closes the panel, for desktops
+        // `kairo-desktop --toggle` opens or closes the panel and
+        // `kairo-desktop --stop` works like the kill switch, for desktops
         // where apps can't have global shortcuts (docs/WAYLAND.md).
         .plugin(tauri_plugin_single_instance::init(|app, args, _cwd| {
-            if args.iter().skip(1).any(|a| a == "--toggle") {
+            if args.iter().skip(1).any(|a| a == "--stop") {
+                commands::session::stop_now(app);
+            } else if args.iter().skip(1).any(|a| a == "--toggle") {
                 windows::badge::toggle(app);
             } else {
                 show_main(app);
@@ -73,6 +76,12 @@ pub fn run() {
             _ => {}
         })
         .setup(|app| {
+            // `--stop` with no Kairo running: there is nothing to stop, so
+            // don't start one either.
+            if std::env::args().skip(1).any(|a| a == "--stop") {
+                app.handle().exit(0);
+                return Ok(());
+            }
             // Here, not earlier: a second launch never gets this far, so it
             // can't move the running Kairo's log aside.
             // Timings and errors only: never screen contents, typed text or keys.

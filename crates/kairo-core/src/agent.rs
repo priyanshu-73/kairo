@@ -28,7 +28,7 @@ use std::time::Duration;
 
 use tokio::sync::{broadcast, mpsc, watch};
 
-use crate::action::{Action, Overlay, Shape, Step};
+use crate::action::{Action, Modifier, Overlay, Shape, Step};
 use crate::budget::Budget;
 use crate::frame::{ChangeDetector, Display, DisplayId, Frame};
 use crate::geometry::{Point, Rect, Scaler};
@@ -984,7 +984,8 @@ impl<'a> Runner<'a> {
                         // Up/Down right after typing moves through suggestions
                         // (a person, a search result): that text was a search,
                         // so the Enter that picks one doesn't send anything.
-                        if matches!(c.as_str(), "up" | "down") {
+                        // Only short text: a long message stays "may send".
+                        if matches!(c.as_str(), "up" | "down") && self.typed_len < MESSAGE_LEN {
                             self.typed = false;
                         }
                         // Arrow keys move through search results; anything
@@ -992,6 +993,14 @@ impl<'a> Runner<'a> {
                         if !matches!(c.as_str(), "up" | "down" | "left" | "right") {
                             self.in_search = None;
                             self.searched = false;
+                        }
+                        // The address bar or a find/search box: what is typed
+                        // next is a web address or a search, not a message.
+                        if matches!(
+                            c.as_str(),
+                            "ctrl+l" | "alt+d" | "f6" | "ctrl+k" | "ctrl+f" | "ctrl+e"
+                        ) {
+                            self.in_search = Some(true);
                         }
                     }
                     _ => {}
@@ -1025,6 +1034,24 @@ fn same_attempt(last: &[Step], now: &[Step]) -> bool {
     if last == now {
         return true;
     }
+    // The same keys and clicks with waits, an Escape or a few extra steps
+    // mixed in ("super+up, super+right…" then "escape, super+up, super+right…").
+    let acts = |s: &[Step]| -> Vec<Step> {
+        s.iter()
+            .filter(|x| !matches!(x, Step::Action(Action::Wait { .. })))
+            .filter(|x| !matches!(x, Step::Action(Action::Key { combo }) if combo.to_string() == "escape"))
+            .cloned()
+            .collect()
+    };
+    let (a, b) = (acts(last), acts(now));
+    let (short, long) = if a.len() <= b.len() {
+        (&a, &b)
+    } else {
+        (&b, &a)
+    };
+    if short.len() >= 3 && is_subsequence(short, long) {
+        return true;
+    }
     let start = |s: &[Step]| s.iter().take(2).cloned().collect::<Vec<_>>();
     now.len() >= 2
         && last.len() >= 2
@@ -1033,6 +1060,12 @@ fn same_attempt(last: &[Step], now: &[Step]) -> bool {
             .iter()
             .take(2)
             .any(|s| matches!(s, Step::Action(Action::Type { .. })))
+}
+
+/// Are all of `short`'s steps in `long`, in the same order?
+fn is_subsequence(short: &[Step], long: &[Step]) -> bool {
+    let mut it = long.iter();
+    short.iter().all(|s| it.any(|l| l == s))
 }
 
 /// How long a wait step really waits. Kairo already waits for the screen to
@@ -1047,7 +1080,22 @@ fn wait_ms(steps: &[Step], i: usize, asked: u32) -> u32 {
     } else if steps[i + 1..].iter().all(is_wait) {
         0
     } else {
-        asked.min(1_000)
+        // After a plain key (arrows, Tab, Super+Left) or typing nothing loads:
+        // a short pause is enough. After a click, Enter, opening an app or a
+        // Ctrl/Alt shortcut (a new window, a dialog) something may appear.
+        let before = steps[..i].iter().rev().find(|s| !is_wait(s));
+        let light = match before {
+            Some(Step::Action(Action::Type { .. })) => true,
+            Some(Step::Action(Action::Key { combo })) => {
+                combo.key != "enter"
+                    && !combo
+                        .modifiers
+                        .iter()
+                        .any(|m| matches!(m, Modifier::Ctrl | Modifier::Alt))
+            }
+            _ => false,
+        };
+        asked.min(if light { 300 } else { 1_000 })
     }
 }
 
