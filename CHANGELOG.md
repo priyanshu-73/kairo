@@ -4,6 +4,12 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
+Nothing yet.
+
+## [0.1.1] - 2026-12-20
+
+Notes for users: [docs/releases/v0.1.1.md](docs/releases/v0.1.1.md).
+
 - **Forgives the AI's JSON slips.** A reply with a quote inside a text that isn't escaped, a trailing comma, a line break inside a text, `"finished": "true"`, or a single step not in a list used to be thrown away whole; three of those ended the task ("The AI kept replying without doing anything"). Kairo now repairs these and does the steps. The log names the kind of slip (syntax, data) and where, never the reply itself.
 
 - **No more silent waits for a busy AI.** Replies from hosted AI services now stream in. If not even the start of a reply arrives within 35 s, the request is stuck in the service's queue (free tiers do this; one task once waited 42 s for nothing), so Kairo asks again, and after a second try says the service is busy instead of waiting up to 5 minutes. A reply that has started is never cut off, so models that think for a long time still finish. Servers on your computer or network (Ollama, LM Studio, a GPU box) still get all the time they need.
@@ -15,6 +21,10 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 - **Much less work while idle on Wayland.** Kairo copied every screen frame it was sent (about 8 MB each at 1080p, up to 30 times a second) even when nothing was asking for one. It now keeps the newest frame where it is and copies it only when it actually needs a screenshot.
 - **No more clicks in the wrong place.** A point outside every screen used to land on the first screen. Kairo now refuses it, unless it is only 1 or 2 pixels off the edge, and the AI can try again.
 - **A stop command for Wayland.** `kairo-desktop --stop` stops Kairo like the kill switch. Bind it to a shortcut on desktops that don't give apps global shortcuts, such as GNOME.
+- **Only models that can chat are offered.** "Find models" used to list embedding, safety-filter and other models that can't hold a conversation (NVIDIA lists many). They are now hidden.
+- **Clearer model errors.** A model the server doesn't offer is named in the message ("pick another model"), instead of "check the base URL". When the AI service itself has trouble, Kairo says it's on the service's side.
+- **The model list closes after you pick.** The model picker in Setup and Settings is now a dropdown.
+- **Clearer voice logs.** When nothing usable was heard, the log says how loud it was and why speech was dropped (numbers only, never words).
 - **A clear message for models that can't see.** A text-only model (such as a coding model) used to fail with the server's own wording ("multimodal processing is not enabled"). Kairo now says the model can't see images and names ones that can.
 - **Moving the mouse stops Kairo on Wayland** (GNOME and KDE), as it already did on X11 and Windows. The screen-sharing portal now reports where the pointer is; a pointer somewhere Kairo didn't put it means you moved it. Kairo draws the pointer into its screenshots itself, and pointer moves start from where the pointer really is. Typing still doesn't stop Kairo on Wayland.
 - **Hold-to-talk on Wayland.** Kairo asks the desktop for its shortcuts through the GlobalShortcuts portal (KDE, Hyprland, GNOME 48+), which reports releases too. The desktop shows a dialog the first time.
