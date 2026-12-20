@@ -1102,6 +1102,92 @@ fn the_same_click_and_text_with_a_new_ending_is_the_same_attempt() {
 }
 
 #[test]
+fn the_same_keys_in_another_mix_are_the_same_attempt() {
+    let key = |k: &str| {
+        Step::Action(Action::Key {
+            combo: crate::action::KeyCombo::parse(k).unwrap(),
+        })
+    };
+    let wait = |ms| Step::Action(Action::Wait { ms });
+    // From a real log: the model cycled window keys for 1.5 minutes.
+    let snap = vec![
+        key("super+up"),
+        wait(1_000),
+        key("super+right"),
+        wait(1_000),
+        key("super+down"),
+        wait(1_000),
+        key("super+left"),
+    ];
+    let mut again = vec![key("escape"), wait(500)];
+    again.extend(snap.clone());
+    let mut more = vec![key("escape"), key("ctrl+shift+n"), key("ctrl+shift+n")];
+    more.extend(snap.clone());
+    assert!(same_attempt(&snap, &again));
+    assert!(same_attempt(&again, &more));
+    // Different keys are a new try.
+    let other = vec![key("super+shift+left"), key("super+up"), key("enter")];
+    assert!(!same_attempt(&snap, &other));
+}
+
+#[test]
+fn waits_after_plain_keys_are_short() {
+    let key = |k: &str| {
+        Step::Action(Action::Key {
+            combo: crate::action::KeyCombo::parse(k).unwrap(),
+        })
+    };
+    let wait = |ms| Step::Action(Action::Wait { ms });
+    let b = vec![
+        key("super+left"),
+        wait(1_000),
+        key("ctrl+shift+n"),
+        wait(2_000),
+        key("tab"),
+        wait(1_000),
+        key("enter"),
+        wait(2_000),
+        click(1, 1),
+    ];
+    assert_eq!(wait_ms(&b, 1, 1_000), 300); // after super+left
+    assert_eq!(wait_ms(&b, 3, 2_000), 1_000); // a Ctrl shortcut may open a window
+    assert_eq!(wait_ms(&b, 5, 1_000), 300); // after tab
+    assert_eq!(wait_ms(&b, 7, 2_000), 1_000); // after enter
+}
+
+#[tokio::test]
+async fn enter_in_the_address_bar_is_not_sending_but_a_long_message_still_is() {
+    fn key(k: &str) -> Step {
+        Step::Action(Action::Key {
+            combo: crate::action::KeyCombo::parse(k).unwrap(),
+        })
+    }
+    fn typ(t: &str) -> Step {
+        Step::Action(Action::Type { text: t.into() })
+    }
+    let steps = vec![
+        key("ctrl+l"),
+        typ("youtube.com"),
+        key("enter"), // 1: opens a page → no question
+        click(100, 10),
+        typ("see you at the meeting tomorrow morning"),
+        key("down"),
+        key("enter"), // 2: a long message, even after Down → must ask
+    ];
+    let mut r = rig(
+        vec![turn(steps, false), turn(vec![], true)],
+        allow,
+        true,
+        vec![],
+    );
+    let log = Arc::new(TypedLog::default());
+    r.deps.gate = log.clone();
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(out.is_ok());
+    assert_eq!(*log.0.lock().unwrap(), vec![false, true]);
+}
+
+#[test]
 fn waits_are_trimmed_because_kairo_waits_for_the_screen_anyway() {
     let wait = |ms| Step::Action(Action::Wait { ms });
     let batch = vec![click(1, 1), wait(2_000), click(2, 2), wait(5_000)];

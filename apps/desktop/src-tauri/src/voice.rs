@@ -621,10 +621,18 @@ fn spawn_single(
                             return;
                         }
                         match text {
-                            Ok(text) if text.is_empty() => show_problem(
-                                &app,
-                                "I didn't catch that. Try again a little closer to the microphone.",
-                            ),
+                            Ok(text) if text.is_empty() => {
+                                // How loud it was tells a quiet or broken
+                                // microphone from a noisy room.
+                                tracing::info!(
+                                    level_db = ?level.map(f32::round),
+                                    "no words in what was heard"
+                                );
+                                show_problem(
+                                    &app,
+                                    "I didn't catch that. Try again a little closer to the microphone.",
+                                )
+                            }
                             Ok(text) => {
                                 tracing::info!(
                                     ms = t.elapsed().as_millis() as u64,

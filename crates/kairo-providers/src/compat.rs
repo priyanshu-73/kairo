@@ -257,7 +257,7 @@ fn without_thinking(content: &str) -> &str {
     }
 }
 
-#[derive(Deserialize)]
+#[derive(Deserialize, Default)]
 struct Reply {
     /// Read one by one, so one unknown step doesn't throw the whole reply away.
     #[serde(default, alias = "actions")]
@@ -281,6 +281,108 @@ fn read_steps(raw: Vec<Value>) -> (Vec<Step>, Vec<String>) {
         }
     }
     (steps, bad)
+}
+
+/// Read a reply forgivingly. Models often slip on the JSON: a quote inside a
+/// text that isn't escaped, a trailing comma, a line break inside a text,
+/// `"finished": "true"`, or one step that isn't in a list. A slip like that
+/// used to throw the whole reply away (and the task, after three of them).
+fn lenient_reply(text: &str) -> std::result::Result<Reply, serde_json::Error> {
+    let v: Value = match serde_json::from_str(text) {
+        Ok(v) => v,
+        Err(e) if e.is_syntax() || e.is_eof() => {
+            serde_json::from_str(&repair_json(text)).map_err(|_| e)?
+        }
+        Err(e) => return Err(e),
+    };
+    Ok(reply_from_value(v))
+}
+
+fn reply_from_value(v: Value) -> Reply {
+    let obj = match v {
+        Value::Object(o) => o,
+        // A bare list of steps.
+        Value::Array(steps) => {
+            return Reply {
+                steps,
+                ..Reply::default()
+            }
+        }
+        _ => return Reply::default(),
+    };
+    let steps = match obj.get("steps").or_else(|| obj.get("actions")) {
+        Some(Value::Array(a)) => a.clone(),
+        Some(o @ Value::Object(_)) => vec![o.clone()],
+        _ => Vec::new(),
+    };
+    let message = match obj.get("message") {
+        Some(Value::String(m)) => Some(m.clone()),
+        None | Some(Value::Null) => None,
+        Some(other) => Some(other.to_string()),
+    };
+    let finished = match obj.get("finished") {
+        Some(Value::Bool(b)) => *b,
+        Some(Value::String(t)) => t.trim().eq_ignore_ascii_case("true"),
+        Some(Value::Number(n)) => n.as_f64().is_some_and(|n| n != 0.0),
+        _ => false,
+    };
+    Reply {
+        steps,
+        message,
+        finished,
+    }
+}
+
+/// Fix the JSON slips models make: a `"` inside a text that isn't followed
+/// by `,` `}` `]` or `:` is part of the text (escape it), a raw line break
+/// inside a text becomes `\n`, and a comma right before `}` or `]` goes.
+fn repair_json(text: &str) -> String {
+    let chars: Vec<char> = text.chars().collect();
+    let mut out = String::with_capacity(text.len() + 16);
+    let (mut in_str, mut esc) = (false, false);
+    for (i, &c) in chars.iter().enumerate() {
+        if in_str {
+            if esc {
+                esc = false;
+                out.push(c);
+                continue;
+            }
+            match c {
+                '\\' => {
+                    esc = true;
+                    out.push(c);
+                }
+                '"' => {
+                    let next = chars[i + 1..].iter().find(|c| !c.is_whitespace());
+                    if matches!(next, None | Some(',' | '}' | ']' | ':')) {
+                        in_str = false;
+                        out.push(c);
+                    } else {
+                        out.push_str("\\\"");
+                    }
+                }
+                '\n' => out.push_str("\\n"),
+                '\r' => {}
+                '\t' => out.push_str("\\t"),
+                _ => out.push(c),
+            }
+            continue;
+        }
+        match c {
+            '"' => {
+                in_str = true;
+                out.push(c);
+            }
+            ',' => {
+                let next = chars[i + 1..].iter().find(|c| !c.is_whitespace());
+                if !matches!(next, Some('}' | ']')) {
+                    out.push(c);
+                }
+            }
+            _ => out.push(c),
+        }
+    }
+    out
 }
 
 /// A [`Reply`] after its steps were read.
@@ -413,7 +515,7 @@ impl JsonProtocol {
     /// Read the model's reply. A reply that isn't valid JSON gives an empty
     /// turn and a note asking for JSON next time.
     pub fn parse(&mut self, content: &str) -> ModelTurn {
-        let turn = match extract_json(content).map(serde_json::from_str::<Reply>) {
+        let turn = match extract_json(content).map(lenient_reply) {
             Some(Ok(r)) => {
                 let (steps, bad) = read_steps(r.steps);
                 if !bad.is_empty() {
@@ -451,9 +553,11 @@ impl JsonProtocol {
                 }
             }
             Some(Err(e)) => {
+                // Where and what kind of slip: never what the reply says.
                 tracing::warn!(
                     line = e.line(),
                     column = e.column(),
+                    kind = ?e.classify(),
                     "reply was not valid JSON"
                 );
                 self.retry_note = Some(format!("Your last reply was not valid JSON for Kairo ({e}). Reply with only the JSON object."));
@@ -469,6 +573,38 @@ impl JsonProtocol {
         };
         self.last_steps = turn.steps.len();
         turn
+    }
+}
+
+/// A hosted model that hasn't answered in this long is usually stuck in the
+/// provider's queue (free tiers do this at busy times): asking again is
+/// faster than waiting. Normal replies take 2-10 s.
+const SLOW_REPLY: std::time::Duration = std::time::Duration::from_secs(35);
+
+impl CompatSession {
+    /// Send one model turn. A hosted server that doesn't answer in
+    /// `SLOW_REPLY` is asked once more; local servers get all the time they
+    /// need (a big model on a CPU can take minutes).
+    async fn post_turn(&self, body: &Value) -> Result<Value> {
+        if self.http.is_local() {
+            return self.http.post("/chat/completions", body, &[]).await;
+        }
+        for attempt in 1..=2u32 {
+            match tokio::time::timeout(SLOW_REPLY, self.http.post("/chat/completions", body, &[]))
+                .await
+            {
+                Ok(r) => return r,
+                Err(_) => tracing::warn!(
+                    attempt,
+                    waited_s = SLOW_REPLY.as_secs(),
+                    "the AI didn't answer in time; asking again"
+                ),
+            }
+        }
+        Err(Error::Provider(format!(
+            "The AI service didn't answer in {} s, so it is probably busy. Try again in a moment, or pick another model in Settings.",
+            2 * SLOW_REPLY.as_secs()
+        )))
     }
 }
 
@@ -494,7 +630,7 @@ impl ProviderSession for CompatSession {
         if self.no_think {
             body["chat_template_kwargs"] = json!({ "enable_thinking": false });
         }
-        let mut sent = self.http.post("/chat/completions", &body, &[]).await;
+        let mut sent = self.post_turn(&body).await;
         if let (true, Err(e)) = (self.no_think, &sent) {
             // The server doesn't know the setting: ask again without it, and
             // don't send it again this task.
@@ -505,7 +641,7 @@ impl ProviderSession for CompatSession {
                 if let Some(b) = body.as_object_mut() {
                     b.remove("chat_template_kwargs");
                 }
-                sent = self.http.post("/chat/completions", &body, &[]).await;
+                sent = self.post_turn(&body).await;
             }
         }
         let resp = match sent {
@@ -543,6 +679,36 @@ impl ProviderSession for CompatSession {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn common_json_slips_still_give_the_steps() {
+        // An unescaped quote inside a text.
+        let r = lenient_reply(
+            r#"{"steps":[{"type":"type","text":"Raj Shamani "Sam Altman""}],"finished":false}"#,
+        )
+        .unwrap();
+        assert_eq!(r.steps.len(), 1);
+        assert_eq!(r.steps[0]["text"], "Raj Shamani \"Sam Altman\"");
+        // A trailing comma and a line break inside a text.
+        let r = lenient_reply(
+            "{\"steps\":[{\"type\":\"type\",\"text\":\"hi\nthere\"},],\"message\":\"\",}",
+        )
+        .unwrap();
+        assert_eq!(r.steps[0]["text"], "hi\nthere");
+        // "finished" as text, one step not in a list, message as a number.
+        let r = lenient_reply(
+            r#"{"steps":{"type":"key","combo":"enter"},"finished":"true","message":3}"#,
+        )
+        .unwrap();
+        assert_eq!(r.steps.len(), 1);
+        assert!(r.finished);
+        assert_eq!(r.message.as_deref(), Some("3"));
+        // A bare list of steps.
+        let r = lenient_reply(r#"[{"type":"key","combo":"enter"}]"#).unwrap();
+        assert_eq!(r.steps.len(), 1);
+        // Real garbage is still an error.
+        assert!(lenient_reply("{\"steps\": [ nope").is_err());
+    }
     use super::*;
     use kairo_core::action::Action;
     use kairo_core::geometry::Point;

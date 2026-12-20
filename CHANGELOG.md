@@ -4,7 +4,18 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 ## [Unreleased]
 
-Nothing yet.
+- **Forgives the AI's JSON slips.** A reply with a quote inside a text that isn't escaped, a trailing comma, a line break inside a text, `"finished": "true"`, or a single step not in a list used to be thrown away whole; three of those ended the task ("The AI kept replying without doing anything"). Kairo now repairs these and does the steps. The log names the kind of slip (syntax, data) and where, never the reply itself.
+
+- **No more silent waits for a busy AI.** A hosted AI service that hasn't answered in 35 s is asked again (free tiers sometimes leave a request stuck in a queue; one task once waited 42 s for nothing). After a second try Kairo stops and says the service is busy, instead of waiting up to 5 minutes. Servers on your computer or network (Ollama, LM Studio, a GPU box) still get all the time they need.
+
+- **Catches loops that change their order.** The stuck check now treats the same keys or clicks with waits, an Escape or a few extra steps mixed in as the same try (a model once cycled Super+Up/Right/Down/Left in new orders for 1.5 minutes). The AI is also told the window shortcuts (Super+Shift+Left/Right moves a window to the other monitor) and to stop after two failed tries.
+- **Faster key presses.** A wait the AI adds after a plain key (arrows, Tab, Super+Left) or after typing is cut to 0.3 s; after a click, Enter or a Ctrl/Alt shortcut it stays at most 1 s.
+- **No question for the address bar.** Text typed after Ctrl+L (or Alt+D, F6, Ctrl+K, Ctrl+F, Ctrl+E) is a web address or a search, so Enter doesn't ask "are you sure?".
+- **Safer arrow keys.** Up/Down after typing only means "picking a suggestion" for short text (under 20 letters); Enter after a longer message still asks.
+- **Much less work while idle on Wayland.** Kairo copied every screen frame it was sent (about 8 MB each at 1080p, up to 30 times a second) even when nothing was asking for one. It now keeps the newest frame where it is and copies it only when it actually needs a screenshot.
+- **No more clicks in the wrong place.** A point outside every screen used to land on the first screen. Kairo now refuses it, unless it is only 1 or 2 pixels off the edge, and the AI can try again.
+- **A stop command for Wayland.** `kairo-desktop --stop` stops Kairo like the kill switch. Bind it to a shortcut on desktops that don't give apps global shortcuts, such as GNOME.
+- **Docs:** on Wayland, moving the mouse does not stop Kairo, and Sway and Hyprland can share the screen but not mouse and keyboard ([docs/WAYLAND.md](docs/WAYLAND.md)).
 
 ## [0.1.0] - 2026-12-18
 

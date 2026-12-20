@@ -30,8 +30,71 @@ fn portal_err(e: impl std::fmt::Display) -> Error {
     Error::Platform(format!("desktop portal: {e}"))
 }
 
-/// The newest frame of one stream, shared with the PipeWire thread.
-type Latest = Arc<Mutex<Option<Frame>>>;
+/// A screen buffer the PipeWire thread is holding back from the compositor,
+/// not yet copied. Kairo copies it only when it asks for a frame.
+struct Held {
+    buf: std::ptr::NonNull<pipewire::sys::pw_buffer>,
+    /// The frame's pixels inside the buffer's mapped memory.
+    pixels: *const u8,
+    len: usize,
+    size: Size,
+    stride: usize,
+    format: PixelFormat,
+    at: Instant,
+    seq: u64,
+}
+
+// SAFETY: the pointers are only read while `Slot`'s mutex is held, and the
+// PipeWire thread gives the buffer back (or forgets it) under the same lock.
+#[allow(unsafe_code)]
+unsafe impl Send for Held {}
+
+/// One stream's newest picture, shared with the PipeWire thread.
+#[derive(Default)]
+struct Slot {
+    /// The newest buffer, still in PipeWire's memory.
+    held: Option<Held>,
+    /// The last copy made, and which buffer it came from.
+    copied: Option<(u64, Frame)>,
+    /// Counts buffers, so a copy is never made twice from the same one.
+    seq: u64,
+    /// How many buffers the stream has. Holding the only one would stop the video.
+    pool: usize,
+}
+
+impl Slot {
+    /// A copy of the newest picture, copying only if it changed since the last call.
+    #[allow(unsafe_code)] // reads a held buffer; see `Held`
+    fn snapshot(&mut self) -> Option<Frame> {
+        if let Some(h) = &self.held {
+            if self.copied.as_ref().map(|(seq, _)| *seq) != Some(h.seq) {
+                // SAFETY: the buffer is dequeued and mapped while it is in `held`.
+                let pixels = unsafe { std::slice::from_raw_parts(h.pixels, h.len) };
+                let frame = Frame {
+                    display: 0,
+                    size: h.size,
+                    stride: h.stride,
+                    format: h.format,
+                    data: pixels.to_vec().into(),
+                    captured_at: h.at,
+                };
+                self.copied = Some((h.seq, frame));
+            }
+        }
+        self.copied.as_ref().map(|(_, f)| f.clone())
+    }
+}
+
+impl std::fmt::Debug for Slot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("Slot")
+            .field("holding", &self.held.is_some())
+            .field("seq", &self.seq)
+            .finish()
+    }
+}
+
+type Latest = Arc<Mutex<Slot>>;
 
 /// One monitor shared through the portal.
 #[derive(Debug, Clone)]
@@ -103,7 +166,7 @@ fn to_streams(list: &[ashpd::desktop::screencast::Stream]) -> Vec<PortalStream> 
                 node_id: s.pipe_wire_node_id(),
                 logical_origin: Point::new(x, y),
                 logical_size: Size::new(w.max(1) as u32, h.max(1) as u32),
-                latest: Arc::new(Mutex::new(None)),
+                latest: Arc::default(),
             }
         })
         .collect()
@@ -258,7 +321,8 @@ impl PortalSession {
             .ok_or_else(|| Error::Platform(format!("no stream {index}")))?;
         let deadline = Instant::now() + Duration::from_secs(2);
         loop {
-            if let Some(f) = stream.latest.lock().expect("frame lock").clone() {
+            let newest = stream.latest.lock().expect("frame lock").snapshot();
+            if let Some(f) = newest {
                 return Ok(Frame {
                     display: index as u32,
                     ..f
@@ -298,15 +362,8 @@ impl PortalSession {
     /// Map a physical virtual-desktop point to (stream node, logical x, y).
     async fn locate(&self, p: Point) -> Result<(u32, f64, f64)> {
         let displays = self.displays().await?;
-        let (i, d) = displays
-            .iter()
-            .enumerate()
-            .find(|(_, d)| {
-                kairo_core::geometry::Rect::new(d.origin.x, d.origin.y, d.size.width, d.size.height)
-                    .contains(p)
-            })
-            .or_else(|| displays.iter().enumerate().next())
-            .ok_or_else(|| Error::Platform("no screens".into()))?;
+        let (i, p) = display_at(&displays, p)?;
+        let d = &displays[i];
         let s = &self.streams[i];
         let sx = s.logical_size.width as f64 / d.size.width.max(1) as f64;
         let sy = s.logical_size.height as f64 / d.size.height.max(1) as f64;
@@ -399,6 +456,38 @@ impl PortalSession {
     }
 }
 
+/// How far outside a screen (in pixels) a point may land and still be moved
+/// onto that screen's edge. Rounding when scaling can push a point just past it.
+const EDGE_SLACK: i32 = 2;
+
+/// Which display shows `p`, and the point to use on it. A point up to
+/// [`EDGE_SLACK`] pixels outside a display is moved onto its edge; anything
+/// further out is an error, so Kairo never clicks a different place.
+fn display_at(displays: &[Display], p: Point) -> Result<(usize, Point)> {
+    let rect = |d: &Display| {
+        kairo_core::geometry::Rect::new(d.origin.x, d.origin.y, d.size.width, d.size.height)
+    };
+    if let Some(i) = displays.iter().position(|d| rect(d).contains(p)) {
+        return Ok((i, p));
+    }
+    let clamp = |d: &Display| {
+        let right = d.origin.x + d.size.width.max(1) as i32 - 1;
+        let bottom = d.origin.y + d.size.height.max(1) as i32 - 1;
+        Point::new(p.x.clamp(d.origin.x, right), p.y.clamp(d.origin.y, bottom))
+    };
+    displays
+        .iter()
+        .enumerate()
+        .map(|(i, d)| {
+            let q = clamp(d);
+            (i, q, (q.x - p.x).abs().max((q.y - p.y).abs()))
+        })
+        .filter(|(_, _, off)| *off <= EDGE_SLACK)
+        .min_by_key(|(_, _, off)| *off)
+        .map(|(i, q, _)| (i, q))
+        .ok_or_else(|| Error::Platform(format!("point ({}, {}) is outside every screen", p.x, p.y)))
+}
+
 /// Run a PipeWire main loop on its own thread, keeping the newest frame of
 /// each stream in its `Latest` slot.
 fn spawn_pipewire(fd: OwnedFd, targets: Vec<(u32, Latest)>) -> Result<()> {
@@ -416,6 +505,7 @@ fn spawn_pipewire(fd: OwnedFd, targets: Vec<(u32, Latest)>) -> Result<()> {
         .map_err(|_| Error::Platform("PipeWire did not start".into()))?
 }
 
+#[allow(unsafe_code)] // raw buffer hand-off; each block says why it is sound
 fn pipewire_thread(
     fd: OwnedFd,
     targets: Vec<(u32, Latest)>,
@@ -441,6 +531,7 @@ fn pipewire_thread(
     let core = context.connect_fd_rc(fd, None).map_err(pw)?;
 
     let mut keep = Vec::new();
+    let slots: Vec<Latest> = targets.iter().map(|(_, l)| l.clone()).collect();
     for (node_id, latest) in targets {
         let stream = StreamRc::new(
             core.clone(),
@@ -465,45 +556,61 @@ fn pipewire_thread(
                     let _ = info.parse(param);
                 }
             })
-            .process(move |stream, info| {
-                let Some(mut buffer) = stream.dequeue_buffer() else {
-                    return;
-                };
-                let datas = buffer.datas_mut();
-                let Some(data) = datas.first_mut() else {
-                    return;
-                };
-                let size = info.size();
-                let (w, h) = (size.width, size.height);
-                if w == 0 || h == 0 {
-                    return;
+            .add_buffer({
+                let latest = latest.clone();
+                move |_, _, _| latest.lock().expect("frame lock").pool += 1
+            })
+            .remove_buffer({
+                let latest = latest.clone();
+                move |_, _, removed| {
+                    // PipeWire is freeing this buffer: forget it, never give it back.
+                    let mut slot = latest.lock().expect("frame lock");
+                    slot.pool = slot.pool.saturating_sub(1);
+                    if slot
+                        .held
+                        .as_ref()
+                        .is_some_and(|h| h.buf.as_ptr() == removed)
+                    {
+                        slot.held = None;
+                    }
                 }
-                let chunk = data.chunk();
-                let offset = chunk.offset() as usize;
-                let stride = if chunk.stride() > 0 {
-                    chunk.stride() as usize
-                } else {
-                    w as usize * 4
-                };
-                let format = match info.format() {
-                    VideoFormat::BGRx | VideoFormat::BGRA => PixelFormat::Bgra8,
-                    VideoFormat::RGBx | VideoFormat::RGBA => PixelFormat::Rgba8,
-                    _ => return, // we only negotiate 4-byte formats
-                };
-                let Some(bytes) = data.data() else { return };
-                let need = offset + stride * h as usize;
-                if bytes.len() < need {
-                    return;
+            })
+            .process({
+                let latest = latest.clone();
+                move |stream, info| {
+                    // SAFETY: called on the loop thread; the buffer is ours until queued.
+                    let Some(raw) = std::ptr::NonNull::new(unsafe { stream.dequeue_raw_buffer() })
+                    else {
+                        return;
+                    };
+                    // Keep the newest buffer without copying it (a 1080p copy is
+                    // 8 MB, up to 30 times a second). Kairo copies it only when it
+                    // asks for a frame; the previous buffer goes back right away.
+                    let held = unsafe { hold(raw, info) };
+                    let mut slot = latest.lock().expect("frame lock");
+                    let old = match held {
+                        Some(mut h) => {
+                            slot.seq += 1;
+                            h.seq = slot.seq;
+                            let old = slot.held.replace(h).map(|h| h.buf);
+                            if slot.pool < 2 {
+                                // A one-buffer stream: copy now and give it back.
+                                slot.snapshot();
+                                if let Some(h) = slot.held.take() {
+                                    // SAFETY: dequeued above and not queued since.
+                                    unsafe { stream.queue_raw_buffer(h.buf.as_ptr()) };
+                                }
+                            }
+                            old
+                        }
+                        None => Some(raw),
+                    };
+                    drop(slot);
+                    if let Some(old) = old {
+                        // SAFETY: `old` was dequeued from this stream and not queued since.
+                        unsafe { stream.queue_raw_buffer(old.as_ptr()) };
+                    }
                 }
-                let frame = Frame {
-                    display: 0,
-                    size: Size::new(w, h),
-                    stride,
-                    format,
-                    data: bytes[offset..need].to_vec().into(),
-                    captured_at: Instant::now(),
-                };
-                *latest.lock().expect("frame lock") = Some(frame);
             })
             .register()
             .map_err(pw)?;
@@ -573,6 +680,125 @@ fn pipewire_thread(
 
     let _ = ready.send(Ok(()));
     main_loop.run();
+    for slot in &slots {
+        // The streams are about to free their buffers.
+        slot.lock().expect("frame lock").held = None;
+    }
     drop(keep);
     Ok(())
+}
+
+/// Read where a just-dequeued buffer keeps its picture, without copying it.
+/// `None` if the buffer holds nothing usable (it should be given back).
+///
+/// # Safety
+/// `raw` must be a buffer just dequeued from a stream with mapped buffers.
+#[allow(unsafe_code)]
+unsafe fn hold(
+    raw: std::ptr::NonNull<pipewire::sys::pw_buffer>,
+    info: &pipewire::spa::param::video::VideoInfoRaw,
+) -> Option<Held> {
+    use pipewire::spa::param::video::VideoFormat;
+    let format = match info.format() {
+        VideoFormat::BGRx | VideoFormat::BGRA => PixelFormat::Bgra8,
+        VideoFormat::RGBx | VideoFormat::RGBA => PixelFormat::Rgba8,
+        _ => return None, // we only negotiate 4-byte formats
+    };
+    let size = info.size();
+    let (w, h) = (size.width, size.height);
+    if w == 0 || h == 0 {
+        return None;
+    }
+    // SAFETY (caller): `raw` and its spa_buffer are valid while dequeued.
+    let buffer = unsafe { raw.as_ref().buffer };
+    if buffer.is_null() || unsafe { (*buffer).n_datas == 0 || (*buffer).datas.is_null() } {
+        return None;
+    }
+    // `Data` is a transparent wrapper around `spa_data`.
+    let data = unsafe { &mut *((*buffer).datas as *mut pipewire::spa::buffer::Data) };
+    let chunk = data.chunk();
+    let offset = chunk.offset() as usize;
+    let stride = if chunk.stride() > 0 {
+        chunk.stride() as usize
+    } else {
+        w as usize * 4
+    };
+    let bytes = data.data()?;
+    let need = offset + stride * h as usize;
+    if bytes.len() < need {
+        return None;
+    }
+    Some(Held {
+        buf: raw,
+        pixels: bytes[offset..].as_ptr(),
+        len: need - offset,
+        size: Size::new(w, h),
+        stride,
+        format,
+        at: Instant::now(),
+        seq: 0,
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn display(id: u32, x: i32, y: i32, w: u32, h: u32) -> Display {
+        Display {
+            id,
+            name: format!("screen {id}"),
+            origin: Point::new(x, y),
+            size: Size::new(w, h),
+            scale_factor: 1.0,
+            primary: id == 0,
+        }
+    }
+
+    fn two_screens() -> Vec<Display> {
+        vec![
+            display(0, 0, 0, 1920, 1080),
+            display(1, 1920, 0, 2560, 1440),
+        ]
+    }
+
+    #[test]
+    fn point_inside_a_screen_is_used_as_is() {
+        let d = two_screens();
+        assert_eq!(
+            display_at(&d, Point::new(10, 10)).unwrap(),
+            (0, Point::new(10, 10))
+        );
+        assert_eq!(
+            display_at(&d, Point::new(1920, 1200)).unwrap(),
+            (1, Point::new(1920, 1200))
+        );
+    }
+
+    #[test]
+    fn point_just_outside_is_moved_onto_the_edge() {
+        let d = two_screens();
+        assert_eq!(
+            display_at(&d, Point::new(-2, 5)).unwrap(),
+            (0, Point::new(0, 5))
+        );
+        assert_eq!(
+            display_at(&d, Point::new(100, 1081)).unwrap(),
+            (0, Point::new(100, 1079))
+        );
+        assert_eq!(
+            display_at(&d, Point::new(4481, 1441)).unwrap(),
+            (1, Point::new(4479, 1439))
+        );
+    }
+
+    #[test]
+    fn point_outside_every_screen_is_refused() {
+        let d = two_screens();
+        // Below the smaller first screen, but beside the taller second one.
+        assert!(display_at(&d, Point::new(500, 1300)).is_err());
+        assert!(display_at(&d, Point::new(-3, 0)).is_err());
+        assert!(display_at(&d, Point::new(9000, 9000)).is_err());
+        assert!(display_at(&[], Point::new(0, 0)).is_err());
+    }
 }
