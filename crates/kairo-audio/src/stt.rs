@@ -390,6 +390,17 @@ mod local {
     /// far-away talk and music about 0.3.
     const MIN_CONFIDENCE: f32 = 0.45;
 
+    /// Whisper thinks this segment is not speech, and its words don't
+    /// change its mind: a high no-speech guess with unsure words (or none).
+    pub(super) fn not_speech(no_speech: f32, confidence: Option<f32>) -> bool {
+        no_speech > 0.6 && confidence.is_none_or(|c| c < SURE_WORDS)
+    }
+
+    /// Words this sure are speech, whatever the no-speech guess says. Spoken
+    /// commands that whisper still called "not speech" scored 0.59 and 0.85;
+    /// noise with made-up words is below 0.45.
+    const SURE_WORDS: f32 = 0.5;
+
     /// How sure whisper was of the words in a segment, on average (its
     /// markers such as `[_BEG_]` and `<|endoftext|>` don't count). `None` if
     /// it has no words.
@@ -523,18 +534,29 @@ mod local {
                 .map_err(|e| AudioError(format!("speech model: {e}")))?;
             let mut text = String::new();
             for seg in state.as_iter() {
-                // A segment the model itself thinks is not speech is noise.
                 let no_speech = seg.no_speech_probability();
-                if no_speech > 0.6 {
-                    // A number only, never the words.
-                    tracing::info!(no_speech = %format!("{no_speech:.2}"), "dropped: not speech");
+                let confidence = mean_word_confidence(&seg);
+                // Not speech, as whisper itself does it: the model thinks it is
+                // not speech *and* the words are unsure. Its no-speech guess
+                // alone is often high for clear, short commands (0.67 for a
+                // spoken command at -16 dB), so on its own it isn't enough.
+                if not_speech(no_speech, confidence) {
+                    // Numbers only, never the words.
+                    tracing::info!(
+                        no_speech = %format!("{no_speech:.2}"),
+                        confidence = %confidence.map_or("-".into(), |c| format!("{c:.2}")),
+                        "dropped: not speech"
+                    );
                     continue;
                 }
                 // Words the model was guessing at ("And what floats list"
                 // from a video or a colleague across the room) are dropped:
                 // a wrong command is worse than asking again.
-                if mean_word_confidence(&seg).is_some_and(|c| c < MIN_CONFIDENCE) {
-                    tracing::info!("dropped unsure speech");
+                if confidence.is_some_and(|c| c < MIN_CONFIDENCE) {
+                    tracing::info!(
+                        confidence = %confidence.map_or("-".into(), |c| format!("{c:.2}")),
+                        "dropped unsure speech"
+                    );
                     continue;
                 }
                 if let Ok(s) = seg.to_str_lossy() {
@@ -606,6 +628,20 @@ mod tests {
         assert_eq!(super::local::audio_ctx(4.6, 256), 320);
         assert_eq!(super::local::audio_ctx(4.6, 512), 512);
         assert_eq!(super::local::audio_ctx(60.0, 256), 1500);
+    }
+
+    #[cfg(feature = "local-stt")]
+    #[test]
+    fn clear_words_count_even_when_whisper_guesses_not_speech() {
+        use super::local::not_speech;
+        // A clear command whisper still scored 0.67 "not speech".
+        assert!(!not_speech(0.67, Some(0.85)));
+        assert!(!not_speech(0.73, Some(0.59)));
+        // Noise: a high no-speech guess and unsure or no words.
+        assert!(not_speech(0.94, Some(0.4)));
+        assert!(not_speech(0.7, None));
+        // A low no-speech guess never drops anything here.
+        assert!(!not_speech(0.3, Some(0.2)));
     }
 
     use super::*;

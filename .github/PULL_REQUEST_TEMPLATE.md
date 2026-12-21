@@ -13,4 +13,4 @@
 - [ ] Any new action goes through `kairo-safety`.
 - [ ] No screenshots, audio, typed text or API keys are written to disk or logs.
 - [ ] Code in `crates/` or `apps/desktop` does **not** depend on `services/` or `ee/`.
-- [ ] `just check` passes.
+- [ ] `just ci` passes (what GitHub CI runs, Windows and licences included).

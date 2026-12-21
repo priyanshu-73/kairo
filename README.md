@@ -6,6 +6,14 @@
 
 An open-source AI that sees your screen and uses your mouse and keyboard for you, on **Linux** and **Windows**. Bring your own API key.
 
+[![License: Apache-2.0](https://img.shields.io/github/license/priyanshu-73/kairo)](LICENSE)
+[![Latest release](https://img.shields.io/github/v/release/priyanshu-73/kairo)](https://github.com/priyanshu-73/kairo/releases/latest)
+[![CI](https://github.com/priyanshu-73/kairo/actions/workflows/ci.yml/badge.svg?branch=development)](https://github.com/priyanshu-73/kairo/actions/workflows/ci.yml?query=branch%3Adevelopment)
+[![LinkedIn](https://img.shields.io/badge/LinkedIn-follow-0A66C2?logo=linkedin&logoColor=white)](https://lnkd.in/p/dDrBrHfs)
+<!-- Discord: replace SERVER_ID and INVITE, then uncomment.
+[![Discord](https://img.shields.io/discord/SERVER_ID?label=Discord&logo=discord)](https://discord.gg/INVITE)
+-->
+
 [GitHub](https://github.com/priyanshu-73/kairo) · [Issues](https://github.com/priyanshu-73/kairo/issues) · [Releases](https://github.com/priyanshu-73/kairo/releases)
 
 </div>

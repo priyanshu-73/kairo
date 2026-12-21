@@ -53,7 +53,9 @@ pub fn last_kairo_move() -> Option<(Point, Instant)> {
     *KAIRO_MOVE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// Called by the video thread with each pointer position it reads.
+/// Called by the video thread with each pointer position it reads (Linux
+/// only: elsewhere nothing reports, and the pointer is watched directly).
+#[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 pub(crate) fn report(p: Point) {
     {
         let mut last = LAST_POINTER.lock().unwrap_or_else(|e| e.into_inner());

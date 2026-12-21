@@ -310,7 +310,7 @@ fn lenient_reply(text: &str) -> std::result::Result<Reply, serde_json::Error> {
     let v: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) if e.is_syntax() || e.is_eof() => {
-            serde_json::from_str(&repair_json(text)).map_err(|_| e)?
+            serde_json::from_str(&name_missing_y(&repair_json(text))).map_err(|_| e)?
         }
         Err(e) => return Err(e),
     };
@@ -354,7 +354,8 @@ fn reply_from_value(v: Value) -> Reply {
 
 /// Fix the JSON slips models make: a `"` inside a text that isn't followed
 /// by `,` `}` `]` or `:` is part of the text (escape it), a raw line break
-/// inside a text becomes `\n`, and a comma right before `}` or `]` goes.
+/// inside a text becomes `\n`, a comma right before `}` or `]` goes, and a
+/// point written `(x, y)` (vision models' own habit) becomes `[x, y]`.
 fn repair_json(text: &str) -> String {
     let chars: Vec<char> = text.chars().collect();
     let mut out = String::with_capacity(text.len() + 16);
@@ -394,13 +395,126 @@ fn repair_json(text: &str) -> String {
             }
             ',' => {
                 let next = chars[i + 1..].iter().find(|c| !c.is_whitespace());
-                if !matches!(next, Some('}' | ']')) {
+                if !matches!(next, Some('}' | ']' | ')')) {
                     out.push(c);
                 }
             }
+            '(' => out.push('['),
+            ')' => out.push(']'),
             _ => out.push(c),
         }
     }
+    out
+}
+
+/// The outline of a reply that isn't valid JSON, for the log: every text
+/// becomes `"…"` and every digit `0`, so it shows which slip the model made
+/// (a `(x, y)`, a missing comma) and never what it said. Short field names
+/// (`"steps"`, `"at"`) are kept: they are Kairo's, not the model's words.
+fn json_outline(text: &str) -> String {
+    let mut out = String::new();
+    let mut chars = text.chars().peekable();
+    while let Some(c) = chars.next() {
+        if out.chars().count() >= 160 {
+            out.push('…');
+            break;
+        }
+        match c {
+            '"' => {
+                let mut word = String::new();
+                let mut esc = false;
+                for c in chars.by_ref() {
+                    if esc {
+                        esc = false;
+                    } else if c == '\\' {
+                        esc = true;
+                    } else if c == '"' {
+                        break;
+                    }
+                    word.push(c);
+                }
+                while chars.peek().is_some_and(|c| c.is_whitespace()) {
+                    chars.next();
+                }
+                let key = chars.peek() == Some(&':')
+                    && word.len() <= 16
+                    && word.chars().all(|c| c.is_ascii_lowercase() || c == '_');
+                if key {
+                    out.push_str(&format!("\"{word}\""));
+                } else {
+                    out.push_str("\"…\"");
+                }
+            }
+            c if c.is_ascii_digit() => out.push('0'),
+            c if c.is_whitespace() => {}
+            c if c.is_ascii_punctuation() => out.push(c),
+            _ => out.push('?'),
+        }
+    }
+    out
+}
+
+/// `{"x": 10, 20}` becomes `{"x": 10, "y": 20}`: some models (Qwen3-VL)
+/// leave out the second name in every point, which broke every reply.
+fn name_missing_y(s: &str) -> String {
+    let b = s.as_bytes();
+    let skip_ws = |j: &mut usize| {
+        while *j < b.len() && b[*j].is_ascii_whitespace() {
+            *j += 1;
+        }
+    };
+    let number = |j: &mut usize| {
+        let start = *j;
+        if *j < b.len() && b[*j] == b'-' {
+            *j += 1;
+        }
+        let digits = *j;
+        while *j < b.len() && (b[*j].is_ascii_digit() || b[*j] == b'.') {
+            *j += 1;
+        }
+        *j > digits && *j > start
+    };
+    let mut out = String::with_capacity(s.len() + 16);
+    let mut i = 0;
+    while let Some(off) = s[i..].find("\"x\"") {
+        let k = i + off;
+        out.push_str(&s[i..k + 3]);
+        i = k + 3;
+        // `\"x\"` is inside a text, not a field name.
+        if k > 0 && b[k - 1] == b'\\' {
+            continue;
+        }
+        let mut j = i;
+        skip_ws(&mut j);
+        if j >= b.len() || b[j] != b':' {
+            continue;
+        }
+        j += 1;
+        skip_ws(&mut j);
+        if !number(&mut j) {
+            continue;
+        }
+        skip_ws(&mut j);
+        if j >= b.len() || b[j] != b',' {
+            continue;
+        }
+        j += 1;
+        let comma_end = j;
+        skip_ws(&mut j);
+        let y = j;
+        if !number(&mut j) {
+            continue;
+        }
+        let mut end = j;
+        skip_ws(&mut end);
+        if end < b.len() && b[end] == b'}' {
+            out.push_str(&s[i..comma_end]);
+            out.push_str("\"y\":");
+            out.push_str(&s[y..j]);
+            i = j;
+        }
+    }
+    out.push_str(&s[i..]);
     out
 }
 
@@ -577,6 +691,7 @@ impl JsonProtocol {
                     line = e.line(),
                     column = e.column(),
                     kind = ?e.classify(),
+                    outline = %json_outline(extract_json(content).unwrap_or(content)),
                     "reply was not valid JSON"
                 );
                 self.retry_note = Some(format!("Your last reply was not valid JSON for Kairo ({e}). Reply with only the JSON object."));
@@ -819,6 +934,51 @@ mod tests {
         assert_eq!(r.steps.len(), 1);
         // Real garbage is still an error.
         assert!(lenient_reply("{\"steps\": [ nope").is_err());
+    }
+
+    #[test]
+    fn points_written_in_brackets_are_read() {
+        let r = lenient_reply(
+            r#"{"steps":[{"type":"click","at":(1152, 40),"button":"left","count":1}],"finished":false}"#,
+        )
+        .unwrap();
+        let (steps, bad) = read_steps(r.steps);
+        assert!(bad.is_empty());
+        assert!(matches!(
+            &steps[0],
+            Step::Action(Action::Click { at: Some(p), .. }) if *p == Point::new(1152, 40)
+        ));
+        // Brackets inside a text stay as they are.
+        let r = lenient_reply(r#"{"steps":[{"type":"type","text":"f(x)"}]}"#).unwrap();
+        assert_eq!(r.steps[0]["text"], "f(x)");
+    }
+
+    #[test]
+    fn a_point_without_its_y_name_is_read() {
+        let r = lenient_reply(
+            r#"{"steps":[{"type":"click","at":{"x":1152, 40}},{"type":"scroll","at":{"x": 5,6},"dx":0,"dy":3}],"finished":false}"#,
+        )
+        .unwrap();
+        let (steps, bad) = read_steps(r.steps);
+        assert!(bad.is_empty());
+        assert!(matches!(
+            &steps[0],
+            Step::Action(Action::Click { at: Some(p), .. }) if *p == Point::new(1152, 40)
+        ));
+        // Whole, correct points and texts are left alone.
+        assert_eq!(
+            name_missing_y(r#"{"x":1,"y":2} "say \"x\": 1, 2}""#),
+            r#"{"x":1,"y":2} "say \"x\": 1, 2}""#
+        );
+    }
+
+    #[test]
+    fn the_outline_of_a_bad_reply_hides_what_it_says() {
+        let o =
+            json_outline(r#"{"steps":[{"type":"type","text":"my secret 42"}],"message":"Hi" "x"}"#);
+        assert_eq!(o, r#"{"steps":[{"type":"…","text":"…"}],"message":"…""…"}"#);
+        assert!(!o.contains("secret") && !o.contains("42"));
+        assert_eq!(json_outline(r#"{"at": (12, 3)}"#), r#"{"at":(00,0)}"#);
     }
     use super::*;
     use kairo_core::action::Action;

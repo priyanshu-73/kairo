@@ -238,6 +238,8 @@ fn rig(
             step_delay: Duration::ZERO,
             settle_max: Duration::from_millis(20),
             settle_poll: Duration::from_millis(1),
+            app_window_max: Duration::from_millis(20),
+            enter_change_max: Duration::from_millis(20),
             input_grace: Duration::ZERO,
             ..AgentConfig::default()
         },
@@ -1383,4 +1385,20 @@ async fn a_typed_line_break_counts_as_pressing_enter() {
     let (out, _) = go(&r, None, no_cancel()).await;
     assert!(out.is_ok());
     assert_eq!(*log.0.lock().unwrap(), vec![false, true]);
+}
+
+#[test]
+fn enter_at_the_end_of_a_batch_waits_for_the_page() {
+    let key = |k: &str| {
+        Step::Action(Action::Key {
+            combo: crate::action::KeyCombo::parse(k).unwrap(),
+        })
+    };
+    let wait = Step::Action(Action::Wait { ms: 500 });
+    let typed = Step::Action(Action::Type { text: "x".into() });
+    assert!(ends_with_enter(&[typed.clone(), key("enter")]));
+    assert!(ends_with_enter(&[key("enter"), wait.clone()]));
+    assert!(!ends_with_enter(&[key("enter"), typed]));
+    assert!(!ends_with_enter(&[key("ctrl+l"), wait]));
+    assert!(!ends_with_enter(&[]));
 }

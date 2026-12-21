@@ -24,6 +24,11 @@ lint:
 test:
     cargo test --workspace
 
+# Run everything GitHub CI runs (also clippy for Windows and cargo-deny), in
+# Docker. Run it before every push: if it passes, CI passes.
+ci *ONLY:
+    ./scripts/ci-local.sh {{ONLY}}
+
 # Make sure every module has a kid-friendly README.
 docs-check:
     ./scripts/check-docs.sh

@@ -14,7 +14,15 @@ Thank you for helping! This page explains how to make a change and get it merged
 git clone https://github.com/priyanshu-73/kairo.git && cd kairo
 ./scripts/bootstrap.sh   # tells you what is missing
 just check               # format + lint + test + docs check
+just ci                  # everything GitHub CI runs, in Docker (needs Docker)
 ```
+
+**Before you push or open a pull request, run `just ci`.** `just check` only
+checks your own system. CI also checks the code **for Windows** and the
+**licences and security of every dependency**. Code that only Linux uses
+becomes "never used" on Windows, and CI treats that warning as an error. If
+`just ci` passes, CI passes. The first run takes about half an hour; later runs
+are much faster. `just ci fast` skips the Windows part.
 
 ## 3. Where things live
 
