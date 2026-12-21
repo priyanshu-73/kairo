@@ -61,7 +61,7 @@ x11rb = { version = "0.14", features = ["xinput", "randr", "composite"] }
 windows = "0.62"
 
 # --- voice (M4) ---
-cpal = "0.16"
+cpal = "0.18"
 arboard = { version = "3", default-features = false }
 nnnoiseless = { version = "0.5", default-features = false }
 whisper-rs = "0.16"
