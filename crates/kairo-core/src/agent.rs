@@ -74,6 +74,11 @@ pub struct AgentConfig {
     pub settle_max: Duration,
     /// How often to check whether the screen has settled.
     pub settle_poll: Duration,
+    /// Longest wait for an app that was just opened to show its window.
+    pub app_window_max: Duration,
+    /// After Enter (a search, a link, a form): longest wait for the page to
+    /// start changing before the settle check.
+    pub enter_change_max: Duration,
     /// How long a confirmation waits for your answer.
     pub confirm_timeout: Duration,
     /// Human input right after the task starts doesn't count as a takeover
@@ -95,6 +100,8 @@ impl Default for AgentConfig {
             step_delay: Duration::from_millis(60),
             settle_max: Duration::from_millis(1500),
             settle_poll: Duration::from_millis(120),
+            app_window_max: Duration::from_secs(4),
+            enter_change_max: Duration::from_millis(1500),
             confirm_timeout: Duration::from_secs(10),
             input_grace: Duration::from_millis(1500),
             repeat_nudge: 2,
@@ -468,6 +475,21 @@ impl<'a> Runner<'a> {
                 self.transition(Event::BatchDone)?;
                 let act_ms = acted.elapsed().as_millis() as u64;
                 let settling = std::time::Instant::now();
+                // After Enter a page loads: for a moment it looks the same,
+                // and the settle check would call it done (a search was typed
+                // again and again, 150 ms after each Enter). Wait for the
+                // change to start first.
+                if ends_with_enter(&turn.steps) {
+                    if let Ok(now) = self.deps.screen.capture(display.id).await {
+                        let max = self.cfg.enter_change_max;
+                        match self.wait_for_change(&display, &now, max, 0.01).await? {
+                            Err(s) => return self.stopped(s),
+                            Ok(ms) => {
+                                tracing::info!(changed_ms = ms, "waited for the page after enter")
+                            }
+                        }
+                    }
+                }
                 let settled = match self.settle(&display).await? {
                     Ok(frame) => frame,
                     Err(s) => return self.stopped(s),
@@ -616,6 +638,57 @@ impl<'a> Runner<'a> {
             }
         }
         Ok(Ok(last))
+    }
+
+    /// After opening an app: wait until a big part of the screen changes (its
+    /// window appeared, or an open one came to the front), or `app_window_max`
+    /// passes. The settle check alone can't tell: before the window shows,
+    /// the screen is still and looks "settled".
+    async fn wait_for_window(
+        &mut self,
+        display: &Display,
+        before: Option<Frame>,
+    ) -> Result<Option<Stop>> {
+        let Some(before) = before else {
+            tokio::time::sleep(Duration::from_millis(700)).await;
+            return Ok(None);
+        };
+        // A window, not the dock's launch animation or the pointer.
+        let max = self.cfg.app_window_max;
+        match self.wait_for_change(display, &before, max, 0.05).await? {
+            Err(s) => return Ok(Some(s)),
+            Ok(Some(ms)) => tracing::info!(ms, "app window showed"),
+            Ok(None) => tracing::info!("no new window seen after opening the app"),
+        }
+        Ok(None)
+    }
+
+    /// Wait until at least `fraction` of the screen differs from `before`, or
+    /// `max` passes. `Ok(Some(ms))` when it changed, `Ok(None)` when not.
+    async fn wait_for_change(
+        &mut self,
+        display: &Display,
+        before: &Frame,
+        max: Duration,
+        fraction: f32,
+    ) -> Result<std::result::Result<Option<u64>, Stop>> {
+        let mut detector = ChangeDetector::default();
+        detector.min_changed_fraction = fraction;
+        detector.changed(before);
+        let started = tokio::time::Instant::now();
+        let deadline = started + max;
+        while tokio::time::Instant::now() < deadline {
+            if let Some(s) = self.poll_stop() {
+                return Ok(Err(s));
+            }
+            let pause = self.cfg.settle_poll.max(Duration::from_millis(100));
+            tokio::time::sleep(pause.min(max)).await;
+            let frame = self.deps.screen.capture(display.id).await?;
+            if detector.changed(&frame) {
+                return Ok(Ok(Some(started.elapsed().as_millis() as u64)));
+            }
+        }
+        Ok(Ok(None))
     }
 
     /// Non-blocking check for kill switch or human input.
@@ -865,6 +938,7 @@ impl<'a> Runner<'a> {
                         display.origin.y + display.size.height as i32 / 2,
                     );
                     let _ = self.deps.input.perform(&Action::Move { to: centre }).await;
+                    let before = self.deps.screen.capture(display.id).await.ok();
                     let launcher = self.deps.launcher.clone();
                     let opened = tokio::select! {
                         r = launcher.open(name) => r,
@@ -872,9 +946,15 @@ impl<'a> Runner<'a> {
                     };
                     match opened {
                         Ok(app) => {
-                            notes.push(format!("Opened the app \"{app}\"."));
-                            // Apps take a moment to show a window.
-                            tokio::time::sleep(Duration::from_millis(700)).await;
+                            notes.push(format!(
+                                "Opened the app \"{app}\". Don't open it again: if its window \
+                                 isn't showing yet, it is still starting, so wait."
+                            ));
+                            // Apps take a moment (Chrome 1-3 s) to show a window. Looking
+                            // too soon shows no window, and the model opens the app again.
+                            if let Some(s) = self.wait_for_window(display, before).await? {
+                                return Ok(Batch::Stopped(s));
+                            }
                             Ok(())
                         }
                         Err(e) => Err(e),
@@ -1097,6 +1177,17 @@ fn wait_ms(steps: &[Step], i: usize, asked: u32) -> u32 {
         };
         asked.min(if light { 300 } else { 1_000 })
     }
+}
+
+/// Is Enter the last thing the batch did (waits don't count)?
+fn ends_with_enter(steps: &[Step]) -> bool {
+    steps
+        .iter()
+        .rev()
+        .find(|s| !matches!(s, Step::Action(Action::Wait { .. })))
+        .is_some_and(
+            |s| matches!(s, Step::Action(Action::Key { combo }) if combo.to_string() == "enter"),
+        )
 }
 
 /// Only scrolls and waits: fine to repeat, so the loop guard ignores it.
