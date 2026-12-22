@@ -7,8 +7,10 @@
 //!   waits its turn (it starts when the running task ends); say "stop" to
 //!   stop it and forget the waiting ones. Tap the shortcut again, say "stop listening", or stay
 //!   quiet for three minutes to end.
-//! - **Hold to talk** (the default): hold the shortcut while you speak; a quick tap still
-//!   opens the type-in panel.
+//! - **Hold to talk** (the default): hold the shortcut while you speak. Each
+//!   sentence runs as soon as you pause, while you still hold it; letting go
+//!   sends what you were saying and turns the microphone off. Kairo keeps
+//!   working after you let go. A quick tap still opens the type-in panel.
 //! - **The microphone button** in the panel does the same as the shortcut.
 //!
 //! The microphone goes through noise reduction first (`kairo_audio::denoise`).
@@ -192,8 +194,13 @@ impl VoiceLevel {
     }
 
     /// Is `db` too quiet to be you?
+    #[cfg(test)]
     fn far(&self, db: f32) -> bool {
-        self.n >= NEAR_MIN_SAMPLES && db < self.db - NEAR_MARGIN_DB
+        self.far_by(db, NEAR_MARGIN_DB)
+    }
+
+    fn far_by(&self, db: f32, margin: f32) -> bool {
+        self.n >= NEAR_MIN_SAMPLES && db < self.db - margin
     }
 }
 
@@ -234,14 +241,21 @@ fn learn_level(app: &AppHandle, db: f32) {
 }
 
 /// Is this speech too quiet to be you (when the gate is on and has learned)?
-fn too_far(db: Option<f32>) -> Option<(f32, f32)> {
+/// `live`: hands-free listening. While you hold the shortcut you are surely
+/// talking, but your level swings (−10 to −30 dB), so only speech far below
+/// it, like a video in the background, is left out.
+fn too_far(db: Option<f32>, live: bool) -> Option<(f32, f32)> {
     if !NEAR.load(Ordering::Relaxed) {
         return None;
     }
     let db = db?;
     let l = (*LEVEL.lock().unwrap_or_else(|e| e.into_inner()))?;
-    l.far(db).then_some((db, l.db))
+    let margin = if live { NEAR_MARGIN_DB } else { HOLD_MARGIN_DB };
+    l.far_by(db, margin).then_some((db, l.db))
 }
+
+/// See [`too_far`].
+const HOLD_MARGIN_DB: f32 = 18.0;
 
 fn open_mic() -> Result<Mic, kairo_audio::AudioError> {
     Mic::open_with(DENOISE.load(Ordering::Relaxed))
@@ -465,20 +479,16 @@ pub async fn press(app: &AppHandle, at: Instant) {
     let Some((id, finish, cancel)) = begin(app, Some(at), false) else {
         return;
     };
-    spawn_single(
-        app.clone(),
-        id,
-        EndWhen::Released,
-        TAP,
-        finish,
-        cancel,
-        setup.stt,
-    );
+    // Holding (or letting go of) the shortcut isn't you taking over: Kairo
+    // may already be working on your first sentence.
+    kairo_input::talk_key(true);
+    run_sentences(app, setup.stt, Mode::Hold, id, finish, cancel);
 }
 
 /// The open shortcut came up (`at`: when the key was let go). Hold to talk:
 /// a tap opens the panel, a hold sends what you said. Live: nothing.
 pub fn release(app: &AppHandle, at: Instant) {
+    kairo_input::talk_key(false);
     let Some(v) = app.try_state::<Voice>() else {
         return;
     };
@@ -640,7 +650,7 @@ fn spawn_single(
                                     level_db = ?level.map(f32::round),
                                     "heard"
                                 );
-                                act_on(&app, text, false, level).await;
+                                act_on(&app, text, false, false, level).await;
                             }
                             Err(e) => show_problem(
                                 &app,
@@ -749,9 +759,32 @@ type Draft = (
 const DRAFT_AFTER: u32 = 12;
 
 fn start_live(app: &AppHandle, stt: Stt) {
-    let Some((id, _finish, cancel)) = begin(app, None, true) else {
+    let Some((id, finish, cancel)) = begin(app, None, true) else {
         return;
     };
+    run_sentences(app, stt, Mode::Live, id, finish, cancel);
+}
+
+/// How the sentence loop listens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Mode {
+    /// Live listening: until you stop it; hears the whole room.
+    Live,
+    /// Hold to talk: while you hold the shortcut; always meant for Kairo.
+    Hold,
+}
+
+/// Listen sentence by sentence and run each one as soon as it ends (a
+/// pause), while the microphone keeps listening.
+fn run_sentences(
+    app: &AppHandle,
+    stt: Stt,
+    mode: Mode,
+    id: u64,
+    finish: Arc<AtomicBool>,
+    cancel: Arc<AtomicBool>,
+) {
+    let live = mode == Mode::Live;
     let (tx, mut rx) = mpsc::unbounded_channel::<Heard>();
     // Sentences are turned into text one after another, in order, while the
     // microphone keeps listening.
@@ -769,6 +802,9 @@ fn start_live(app: &AppHandle, stt: Stt) {
             let stt = Arc::new(stt);
             // The draft being written down, if any.
             let mut draft: Option<Draft> = None;
+            // Hold to talk: once a command went through, a later noise that
+            // holds no words isn't worth an "I didn't catch that".
+            let mut acted = false;
             while let Some(msg) = rx.recv().await {
                 if cancel.load(Ordering::Relaxed) {
                     break;
@@ -806,8 +842,25 @@ fn start_live(app: &AppHandle, stt: Stt) {
                         (Instant::now(), level, transcribe(&app, &stt, samples).await)
                     }
                 };
+                // Hold to talk: the microphone may be off by now.
+                if !live && !is_listening(&app) {
+                    emit(&app, VoiceState::Idle);
+                }
                 match result {
-                    Ok(text) if text.is_empty() => {}
+                    Ok(text) if text.is_empty() => {
+                        if !live && acted {
+                            tracing::info!("no words in a later sentence; ignored");
+                        } else if !live {
+                            tracing::info!(
+                                level_db = ?level.map(f32::round),
+                                "no words in what was heard"
+                            );
+                            show_problem(
+                                &app,
+                                "I didn't catch that. Try again a little closer to the microphone.",
+                            );
+                        }
+                    }
                     Ok(text) => {
                         if cancel.load(Ordering::Relaxed) {
                             break;
@@ -818,13 +871,19 @@ fn start_live(app: &AppHandle, stt: Stt) {
                             level_db = ?level.map(f32::round),
                             "heard"
                         );
-                        act_on(&app, text, true, level).await;
+                        // Hold to talk: the first sentence is surely you; later ones
+                        // (while you still hold) may be the room, so check them.
+                        act_on(&app, text, live, live || acted, level).await;
+                        acted = true;
                     }
                     Err(e) => {
-                        stop_live(
-                            &app,
-                            format!("Couldn't turn your voice into text: {e}").as_str(),
-                        );
+                        let why = format!("Couldn't turn your voice into text: {e}");
+                        if live {
+                            stop_live(&app, &why);
+                        } else {
+                            cancel.store(true, Ordering::Relaxed);
+                            show_problem(&app, why);
+                        }
                         break;
                     }
                 }
@@ -833,14 +892,21 @@ fn start_live(app: &AppHandle, stt: Stt) {
     }
     let app2 = app.clone();
     let spawned = std::thread::Builder::new()
-        .name("kairo-live".into())
+        .name("kairo-listen".into())
         .spawn(move || {
-            let why = live_loop(&app2, &cancel, &tx);
+            let why = live_loop(&app2, mode, &finish, &cancel, &tx);
+            let flushing = why.is_none() && !live && !cancel.load(Ordering::Relaxed);
             clear(&app2, id);
             if !cancel.load(Ordering::Relaxed) {
-                emit(&app2, VoiceState::Idle);
-                if let Some(why) = why {
-                    tell(&app2, why);
+                // Hold to talk: the last sentence may still be written down;
+                // the transcriber says when it's done.
+                if !flushing {
+                    emit(&app2, VoiceState::Idle);
+                }
+                match why {
+                    Some(why) if live => tell(&app2, why),
+                    Some(why) => show_problem(&app2, why),
+                    None => {}
                 }
             }
         });
@@ -853,6 +919,8 @@ fn start_live(app: &AppHandle, stt: Stt) {
 /// The microphone loop of live listening. Returns why it ended on its own.
 fn live_loop(
     app: &AppHandle,
+    mode: Mode,
+    finish: &AtomicBool,
     cancel: &AtomicBool,
     sentences: &mpsc::UnboundedSender<Heard>,
 ) -> Option<String> {
@@ -861,8 +929,16 @@ fn live_loop(
         Ok(m) => m,
         Err(e) => return Some(format!("Microphone: {e}")),
     };
-    tracing::info!(device = %mic.device, "live listening");
-    emit(app, VoiceState::Listening { live: true });
+    let hold = mode == Mode::Hold;
+    tracing::info!(device = %mic.device, hold, "listening");
+    // Hold to talk shows "listening" only once it isn't a tap (a tap opens the panel).
+    let started = Instant::now();
+    let mut announced = !hold;
+    if !hold {
+        emit(app, VoiceState::Listening { live: true });
+    }
+    let mut tail: Option<Instant> = None;
+    let mut sent = 0u32;
     let mut u = Utterance::new(EndWhen::Live);
     let mut last_voice = Instant::now();
     let mut chunks = 0u32;
@@ -874,6 +950,27 @@ fn live_loop(
     loop {
         if cancel.load(Ordering::Relaxed) {
             return None;
+        }
+        if !announced && started.elapsed() >= TAP {
+            announced = true;
+            emit(app, VoiceState::Listening { live: false });
+        }
+        // Hold to talk, let go: people let go on their last word, so listen
+        // a moment longer, then send what was being said and stop.
+        if hold && finish.load(Ordering::Relaxed) {
+            let until = *tail.get_or_insert_with(|| Instant::now() + TAIL);
+            if Instant::now() >= until {
+                if u.heard_speech() {
+                    emit(app, VoiceState::Transcribing);
+                    let _ = sentences.send(match draft.take() {
+                        Some(id) => Heard::Commit { id },
+                        None => Heard::Sentence(u.speech().to_vec()),
+                    });
+                    return None;
+                }
+                return (sent == 0 && announced)
+                    .then(|| "I didn't hear anything. Hold the shortcut while you talk.".into());
+            }
         }
         let Some(chunk) = mic.next(Duration::from_millis(100)) else {
             silent_device += 1;
@@ -921,6 +1018,7 @@ fn live_loop(
                     Some(id) => Heard::Commit { id },
                     None => Heard::Sentence(u.speech().to_vec()),
                 });
+                sent += 1;
                 u.next_sentence();
                 last_voice = Instant::now();
             }
@@ -929,7 +1027,7 @@ fn live_loop(
                 u.next_sentence();
             }
         }
-        if last_voice.elapsed() >= LIVE_IDLE {
+        if !hold && last_voice.elapsed() >= LIVE_IDLE {
             return Some(
                 "Stopped listening after three quiet minutes. Tap the shortcut to talk again."
                     .into(),
@@ -944,14 +1042,16 @@ fn live_loop(
 /// "stop listening" ends live listening, anything else is a command. Said
 /// while Kairo works, it waits its turn and starts when the task ends, so
 /// you can say several things in a row.
-async fn act_on(app: &AppHandle, text: String, live: bool, level: Option<f32>) {
+/// `check`: the room may have said this (live listening, or a later
+/// sentence while you hold the shortcut), so skip fragments and far voices.
+async fn act_on(app: &AppHandle, text: String, live: bool, check: bool, level: Option<f32>) {
     if is_stop_listening(&text) {
         stop_live(app, "Stopped listening.");
         return;
     }
     // Kairo asked "should I …?": this is the answer, not a new command.
     if crate::confirm::is_open(app) {
-        if live && too_far(level).is_some() {
+        if check && too_far(level, live).is_some() {
             tracing::info!("ignored: far-away voice");
             return;
         }
@@ -971,16 +1071,15 @@ async fn act_on(app: &AppHandle, text: String, live: bool, level: Option<f32>) {
         }
         return;
     }
-    // Live listening hears the whole room. (Hold-to-talk is always meant,
-    // so it is never filtered.)
-    if live {
+    // Live listening hears the whole room, and so does a long hold.
+    if check {
         // A lone word ("God", "okay") is someone else, or a sound.
         if !sounds_like_a_command(&text) {
             tracing::info!(words = word_count(&text), "ignored a fragment");
             return;
         }
         // Far quieter than you: someone across the room, or a video.
-        if let Some((db, usual)) = too_far(level) {
+        if let Some((db, usual)) = too_far(level, live) {
             tracing::info!(
                 db = db.round(),
                 usual = usual.round(),
@@ -994,8 +1093,7 @@ async fn act_on(app: &AppHandle, text: String, live: bool, level: Option<f32>) {
         learn_level(app, db);
     }
     emit(app, VoiceState::Heard { text: text.clone() });
-    let state = app.state::<AppState>();
-    if let Err(e) = crate::commands::session::submit_command(app.clone(), state, text).await {
+    if let Err(e) = crate::commands::session::steer(app, text).await {
         if live {
             // Live: say why in the badge's note, without opening the panel.
             tell(app, e.to_string());
@@ -1030,6 +1128,12 @@ mod tests {
         assert!((l.db + 24.0).abs() < 0.5, "{}", l.db);
         assert!(l.far(-45.0), "someone across the room");
         assert!(!l.far(-30.0), "you, a bit softer");
+        // Holding the shortcut: only far quieter speech (a video) is left out.
+        assert!(!l.far_by(-38.0, super::HOLD_MARGIN_DB), "you, much softer");
+        assert!(
+            l.far_by(-45.0, super::HOLD_MARGIN_DB),
+            "a video in the background"
+        );
         // One whisper barely moves what Kairo knows about you.
         let later = (0..20).fold(l, |l, _| l.learn(-24.0)).learn(-50.0);
         assert!(later.db > -28.5, "{}", later.db);

@@ -114,9 +114,10 @@ impl Mic {
     }
 }
 
-#[allow(deprecated)]
 fn name_of(d: &cpal::Device) -> String {
-    d.name().unwrap_or_else(|_| "microphone".into())
+    d.description()
+        .map(|desc| desc.name().to_string())
+        .unwrap_or_else(|_| "microphone".into())
 }
 
 /// Names of the microphones, the default one first. On Linux ALSA lists many
@@ -224,7 +225,7 @@ where
 {
     let channels = config.channels.max(1) as usize;
     // Device rate → 48 kHz → (noise removed) → 16 kHz.
-    let mut resampler = Resampler::new(config.sample_rate.0, DENOISE_RATE);
+    let mut resampler = Resampler::new(config.sample_rate, DENOISE_RATE);
     let mut cleaner = Denoiser::new(denoise);
     let mut wide = Vec::with_capacity(4096);
     let mut mono = Vec::with_capacity(4096);
@@ -233,7 +234,7 @@ where
     let mut speech: Option<f32> = None;
     device
         .build_input_stream(
-            config,
+            *config,
             move |data: &[T], _| {
                 mono.clear();
                 mono.extend(data.chunks(channels).map(|frame| {

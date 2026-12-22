@@ -71,6 +71,12 @@ pub trait InputSink: Send + Sync {
     fn can_paste(&self) -> bool {
         false
     }
+
+    /// Where the mouse pointer is now, in physical pixels of the virtual
+    /// desktop. `None` where it can't be read (Wayland doesn't tell apps).
+    async fn pointer(&self) -> Option<Point> {
+        None
+    }
 }
 
 /// The human touched the mouse or keyboard.
@@ -288,6 +294,10 @@ pub struct Observation {
     pub outcomes: Vec<StepOutcome>,
     /// Plain-language notes, e.g. "The user took over the mouse."
     pub notes: Vec<String>,
+    /// Where the mouse pointer is, in model space, when it is on the
+    /// screenshot (the screenshot itself doesn't show it). Providers say it
+    /// in their own coordinates.
+    pub pointer: Option<Point>,
 }
 
 /// What a provider returns for one turn.

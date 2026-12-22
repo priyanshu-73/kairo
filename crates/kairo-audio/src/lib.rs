@@ -238,9 +238,17 @@ impl AdaptiveVad {
             });
         }
         if self.speaking {
+            // A pause only restarts once the voice is back for real (as long
+            // as it takes to start speech): one noisy chunk in a pause, a
+            // breath or a click, mustn't make the pause count from zero.
             if loud {
-                self.quiet = 0;
-                return VadEvent::None;
+                self.loud += 1;
+                if self.loud >= self.start_chunks {
+                    self.quiet = 0;
+                    return VadEvent::None;
+                }
+            } else {
+                self.loud = 0;
             }
             self.quiet += 1;
             if self.quiet >= self.hangover_chunks {
@@ -355,6 +363,36 @@ mod tests {
         assert_eq!(v.push(&chunk(0.0)), VadEvent::None);
         assert_eq!(v.push(&chunk(0.0)), VadEvent::None);
         assert_eq!(v.push(&chunk(0.0)), VadEvent::SpeechEnd);
+    }
+
+    #[test]
+    fn a_noisy_blip_in_a_pause_does_not_restart_it() {
+        let mut v = AdaptiveVad {
+            hangover_chunks: 10,
+            ..Default::default()
+        };
+        for _ in 0..10 {
+            v.push(&chunk(0.001));
+        }
+        let started = (0..5).any(|_| v.push(&chunk(0.3)) == VadEvent::SpeechStart);
+        assert!(started);
+        // A pause with a one-chunk click in the middle still ends on time.
+        let mut events = Vec::new();
+        for i in 0..10 {
+            let level = if i == 5 { 0.3 } else { 0.001 };
+            events.push(v.push(&chunk(level)));
+        }
+        assert_eq!(events.last(), Some(&VadEvent::SpeechEnd));
+        // But talking again does restart it.
+        let started = (0..5).any(|_| v.push(&chunk(0.3)) == VadEvent::SpeechStart);
+        assert!(started);
+        for _ in 0..5 {
+            v.push(&chunk(0.001));
+        }
+        for _ in 0..3 {
+            v.push(&chunk(0.3));
+        }
+        assert_eq!(v.quiet_chunks(), 0);
     }
 
     #[test]

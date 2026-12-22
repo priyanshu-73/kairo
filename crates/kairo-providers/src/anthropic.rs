@@ -219,6 +219,9 @@ impl AnthropicSession {
         for n in &obs.notes {
             content.push(text(n));
         }
+        if let Some(p) = obs.pointer {
+            content.push(text(&prompt::pointer_text(p)));
+        }
         if let Some(t) = prompt::elements_text(&obs.elements) {
             content.push(text(&t));
         }

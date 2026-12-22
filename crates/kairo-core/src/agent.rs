@@ -228,6 +228,8 @@ struct Sight {
     image: crate::ports::EncodedImage,
     elements: Vec<Element>,
     app: Option<String>,
+    /// The mouse pointer, when it is on this display (physical pixels).
+    pointer: Option<Point>,
 }
 
 enum Batch {
@@ -586,10 +588,17 @@ impl<'a> Runner<'a> {
             .into_iter()
             .filter(|e| bounds.contains(e.rect.center()))
             .collect();
+        let pointer = self
+            .deps
+            .input
+            .pointer()
+            .await
+            .filter(|p| bounds.contains(*p));
         Ok(Sight {
             image,
             elements,
             app,
+            pointer,
         })
     }
 
@@ -616,6 +625,8 @@ impl<'a> Runner<'a> {
                 .collect(),
             outcomes,
             notes,
+            // After a click, this is where it landed.
+            pointer: sight.pointer.map(|p| scaler.to_model(p)),
         }
     }
 
@@ -691,6 +702,35 @@ impl<'a> Runner<'a> {
         Ok(Ok(None))
     }
 
+    /// In the browser in front: put the cursor in the address bar (Ctrl+L,
+    /// which every browser has, rather than guessing where the bar is), type
+    /// the address and press Enter, so you see it happen.
+    async fn go_to(&mut self, url: &str) -> Result<std::result::Result<(), Stop>> {
+        let combo = |c: &str| crate::action::KeyCombo::parse(c).expect("a valid combo");
+        let steps = [
+            Action::Key {
+                combo: combo("ctrl+l"),
+            },
+            Action::Type {
+                text: url.to_string(),
+            },
+            Action::Key {
+                combo: combo("enter"),
+            },
+        ];
+        for step in steps {
+            if let Some(s) = self.poll_stop() {
+                return Ok(Err(s));
+            }
+            self.emit(AgentEvent::Acting {
+                description: step.describe(),
+            });
+            self.deps.input.perform(&step).await?;
+            tokio::time::sleep(Duration::from_millis(150)).await;
+        }
+        Ok(Ok(()))
+    }
+
     /// Non-blocking check for kill switch or human input.
     fn poll_stop(&mut self) -> Option<Stop> {
         if *self.controls.cancel.borrow() {
@@ -702,7 +742,14 @@ impl<'a> Runner<'a> {
             match h.try_recv() {
                 Ok(HumanInputEvent::KillSwitch) => return Some(Stop::Killed),
                 Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) if in_grace => continue,
-                Ok(_) | Err(broadcast::error::TryRecvError::Lagged(_)) => return Some(Stop::Human),
+                Ok(e) => {
+                    tracing::info!(input = ?e, "you took over");
+                    return Some(Stop::Human);
+                }
+                Err(broadcast::error::TryRecvError::Lagged(n)) => {
+                    tracing::info!(missed = n, "you took over (many inputs)");
+                    return Some(Stop::Human);
+                }
                 Err(broadcast::error::TryRecvError::Empty) => return None,
                 Err(broadcast::error::TryRecvError::Closed) => break true,
             }
@@ -932,30 +979,63 @@ impl<'a> Runner<'a> {
             });
             let result = match &action {
                 Action::OpenApp { name } => {
-                    // New windows open on the monitor with the pointer: put it on the working display first.
-                    let centre = crate::geometry::Point::new(
-                        display.origin.x + display.size.width as i32 / 2,
-                        display.origin.y + display.size.height as i32 / 2,
+                    // New windows open on the monitor with the pointer. Only when
+                    // it is on another monitor is it moved (to the middle of this
+                    // one); otherwise it stays where it is. Unknown (Wayland):
+                    // move it, as the window must open where Kairo looks.
+                    let bounds = Rect::new(
+                        display.origin.x,
+                        display.origin.y,
+                        display.size.width,
+                        display.size.height,
                     );
-                    let _ = self.deps.input.perform(&Action::Move { to: centre }).await;
+                    let here = self.deps.input.pointer().await;
+                    if !here.is_some_and(|p| bounds.contains(p)) {
+                        let _ = self
+                            .deps
+                            .input
+                            .perform(&Action::Move {
+                                to: bounds.center(),
+                            })
+                            .await;
+                    }
                     let before = self.deps.screen.capture(display.id).await.ok();
+                    // A website: open the browser, then type the address in its
+                    // address bar like a person would (see `go_to`).
+                    let url = crate::action::web_address(name);
+                    let target = if url.is_some() { "browser" } else { name.as_str() };
                     let launcher = self.deps.launcher.clone();
                     let opened = tokio::select! {
-                        r = launcher.open(name) => r,
+                        r = launcher.open(target) => r,
                         s = wait_stop(&mut self.controls.cancel, &mut self.controls.human, &mut self.cancel_alive, false, self.grace_until) => return Ok(Batch::Stopped(s)),
                     };
                     match opened {
                         Ok(app) => {
-                            notes.push(format!(
-                                "Opened the app \"{app}\". Don't open it again: if its window \
-                                 isn't showing yet, it is still starting, so wait."
-                            ));
                             // Apps take a moment (Chrome 1-3 s) to show a window. Looking
                             // too soon shows no window, and the model opens the app again.
                             if let Some(s) = self.wait_for_window(display, before).await? {
                                 return Ok(Batch::Stopped(s));
                             }
-                            Ok(())
+                            match &url {
+                                Some(url) => {
+                                    notes.push(format!(
+                                        "Opened {url} in {app} (typed into its address bar). \
+                                         Don't open it again: if the page is still loading, wait."
+                                    ));
+                                    match self.go_to(url).await {
+                                        Ok(Ok(())) => Ok(()),
+                                        Ok(Err(s)) => return Ok(Batch::Stopped(s)),
+                                        Err(e) => Err(e),
+                                    }
+                                }
+                                None => {
+                                    notes.push(format!(
+                                        "Opened the app \"{app}\". Don't open it again: if its window \
+                                         isn't showing yet, it is still starting, so wait."
+                                    ));
+                                    Ok(())
+                                }
+                            }
                         }
                         Err(e) => Err(e),
                     }
@@ -1443,6 +1523,7 @@ async fn wait_stop(
                 Ok(HumanInputEvent::KillSwitch) => return Stop::Killed,
                 Ok(_) | Err(broadcast::error::RecvError::Lagged(_)) => {
                     if tokio::time::Instant::now() >= grace_until {
+                        tracing::info!(input = ?ev.ok(), "you took over");
                         return Stop::Human;
                     }
                 }
