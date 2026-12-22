@@ -6,6 +6,22 @@ Every notable change goes here. The format follows [Keep a Changelog](https://ke
 
 Nothing yet.
 
+## [0.1.2] - 2026-12-22
+
+Notes for users: [docs/releases/v0.1.2.md](docs/releases/v0.1.2.md).
+
+- **Hold-to-talk is live.** Kairo starts each sentence as soon as you pause, while you still hold the shortcut, and keeps working after you let go. When you let go it listens 0.3 s more, sends what's left, and turns the microphone off. A quick tap still opens the panel.
+- **Speak to change the running task.** A sentence spoken while Kairo works no longer waits in line: Kairo stops the task and starts again with your new words added ("open YouTube" … "search for cats"). Saying "stop" still stops everything.
+- **Pauses are noticed.** One noisy moment in a pause (a breath, a click) used to make the pause count from zero, so a long command never ended until you let go. The voice now has to come back for about 60 ms to restart it.
+- **Other voices are ignored while you hold.** A video or a person nearby used to become commands ("It was a"). While you hold the shortcut, later sentences that are a single word or much quieter than your usual voice (18 dB) are now skipped. Your first sentence is always taken.
+- **The shortcut doesn't stop Kairo.** Pressing Alt+Space during a task counted as you taking over. Keys now wait 0.3 s before they count, in case they are the talk shortcut; the mouse still stops Kairo at once. The log says which one stopped it.
+- **Only answers on screen.** The AI is asked for the answer alone ("1.2M views"), and replies that talk about the command instead ("this is not an actionable task") are hidden. No more "I didn't catch that" for noise after a command went through.
+- **No number on the badge.** The count of waiting commands is only in the badge's tooltip now.
+- **Websites are opened like a person would.** When the AI opens a site ("youtube.com"), Kairo opens your default browser, presses Ctrl+L, types the address and presses Enter. The AI is told never to click the dock or taskbar to open things.
+- **The AI knows where the pointer is.** Screenshots don't show the mouse pointer, so each turn says where it is, in the AI's own coordinates. On Wayland apps can't read it, so it's left out there.
+- **The pointer doesn't jump to the middle.** Before opening an app the pointer was moved to the middle of the screen. It now stays where it is when it is already on the screen Kairo works on.
+- **Another JSON slip forgiven.** A step closed one brace too early (`[{"type":"click","at":{…}},"button":"left"]`), seen from Qwen3-VL, is now repaired instead of thrown away.
+
 ## [0.1.1] - 2026-12-20
 
 Notes for users: [docs/releases/v0.1.1.md](docs/releases/v0.1.1.md).
