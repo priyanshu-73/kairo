@@ -194,6 +194,7 @@ Actions (coordinates are screenshot pixels):\n\
 {{\"type\":\"wait\",\"ms\":500}}\n\
 {{\"type\":\"click_element\",\"id\":\"e12\"}}\n\
 {{\"type\":\"open_app\",\"name\":\"Text Editor\"}}   (opens an installed app by name: faster than clicking icons)\n\
+{{\"type\":\"open_app\",\"name\":\"youtube.com\"}}   (opens a website in the user's browser: use this for any site, never click to it)\n\
 {{\"type\":\"annotate\",\"shape\":\"circle\",\"rect\":{{\"x\":1,\"y\":2,\"width\":30,\"height\":20}},\"element\":\"e12\",\"label\":\"Click here\"}}   (rect is x, y, width, height; element is optional)\n\
 Set \"finished\": true with an empty \"steps\" list when the task is done. To answer a question, send the answer in \
 \"message\" and \"finished\": true in one reply, together with an annotate step circling where on the screen the \
@@ -310,7 +311,8 @@ fn lenient_reply(text: &str) -> std::result::Result<Reply, serde_json::Error> {
     let v: Value = match serde_json::from_str(text) {
         Ok(v) => v,
         Err(e) if e.is_syntax() || e.is_eof() => {
-            serde_json::from_str(&name_missing_y(&repair_json(text))).map_err(|_| e)?
+            serde_json::from_str(&name_missing_y(&reopen_closed_step(&repair_json(text))))
+                .map_err(|_| e)?
         }
         Err(e) => return Err(e),
     };
@@ -456,6 +458,91 @@ fn json_outline(text: &str) -> String {
 
 /// `{"x": 10, 20}` becomes `{"x": 10, "y": 20}`: some models (Qwen3-VL)
 /// leave out the second name in every point, which broke every reply.
+/// A step closed one brace too early, so its last fields land in the list:
+/// `[{"type":"click","at":{"x":1,"y":2}},"button":"left"]` (seen from
+/// Qwen3-VL). A key straight inside a list can't be: reopen the step it
+/// belongs to, and close it before the list ends.
+fn reopen_closed_step(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let mut out: Vec<char> = Vec::with_capacity(chars.len() + 4);
+    let mut stack: Vec<char> = Vec::new();
+    // Where in `out` the last object closed straight inside a list.
+    let mut closed_at: Option<usize> = None;
+    let (mut in_str, mut esc) = (false, false);
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if in_str {
+            out.push(c);
+            if esc {
+                esc = false;
+            } else if c == '\\' {
+                esc = true;
+            } else if c == '"' {
+                in_str = false;
+            }
+            i += 1;
+            continue;
+        }
+        match c {
+            '"' => {
+                in_str = true;
+                closed_at = None;
+            }
+            '{' | '[' => {
+                stack.push(c);
+                closed_at = None;
+            }
+            '}' => {
+                if stack.last() == Some(&'{') {
+                    stack.pop();
+                }
+                closed_at = (stack.last() == Some(&'[')).then_some(out.len());
+            }
+            ']' => {
+                if stack.last() == Some(&'{') {
+                    // The reopened step ends with the list.
+                    stack.pop();
+                    out.push('}');
+                }
+                if stack.last() == Some(&'[') {
+                    stack.pop();
+                }
+                closed_at = None;
+            }
+            ',' if stack.last() == Some(&'[') => {
+                // Is a `"key":` next?
+                let mut j = i + 1;
+                while j < chars.len() && chars[j].is_whitespace() {
+                    j += 1;
+                }
+                let mut is_key = false;
+                if j < chars.len() && chars[j] == '"' {
+                    let mut k = j + 1;
+                    while k < chars.len() && chars[k] != '"' {
+                        k += if chars[k] == '\\' { 2 } else { 1 };
+                    }
+                    k += 1;
+                    while k < chars.len() && chars[k].is_whitespace() {
+                        k += 1;
+                    }
+                    is_key = k < chars.len() && chars[k] == ':';
+                }
+                if let (true, Some(p)) = (is_key, closed_at) {
+                    out.remove(p);
+                    stack.push('{');
+                }
+                closed_at = None;
+            }
+            c if !c.is_whitespace() && c != ',' => closed_at = None,
+            _ => {}
+        }
+        out.push(c);
+        i += 1;
+    }
+    out.into_iter().collect()
+}
+
 fn name_missing_y(s: &str) -> String {
     let b = s.as_bytes();
     let skip_ws = |j: &mut usize| {
@@ -609,6 +696,17 @@ impl JsonProtocol {
         }
         if let Some(img) = &obs.screenshot {
             self.shot = Some(img.size);
+        }
+        if let Some(p) = obs.pointer {
+            let p = match (self.space, self.shot) {
+                (CoordSpace::Grid1000, Some(sz)) => kairo_core::geometry::Point::new(
+                    (p.x as f64 * 1000.0 / sz.width.max(1) as f64).round() as i32,
+                    (p.y as f64 * 1000.0 / sz.height.max(1) as f64).round() as i32,
+                ),
+                _ => p,
+            };
+            text.push_str(&prompt::pointer_text(p));
+            text.push('\n');
         }
         let elements = match (self.space, self.shot) {
             (CoordSpace::Grid1000, Some(sz)) => {
@@ -1067,6 +1165,38 @@ mod grid_tests {
             })
         ));
         // Treated as pixels, (500,500) would have been far off-centre: exactly the bug.
+    }
+
+    #[test]
+    fn the_pointer_is_told_in_the_models_own_coordinates() {
+        let obs = |space| {
+            let mut p = JsonProtocol::new(space);
+            p.user_text(&Observation {
+                screenshot: Some(kairo_core::ports::EncodedImage {
+                    mime: "image/png",
+                    bytes: std::sync::Arc::from(Vec::new()),
+                    size: kairo_core::geometry::Size::new(1280, 720),
+                }),
+                pointer: Some(Point::new(640, 180)),
+                ..Default::default()
+            })
+        };
+        assert!(obs(CoordSpace::Grid1000).contains("The mouse pointer is at (500, 250)."));
+        assert!(obs(CoordSpace::Pixels).contains("The mouse pointer is at (640, 180)."));
+    }
+
+    #[test]
+    fn a_step_closed_too_early_is_read() {
+        let bad = r#"{"steps":[{"type":"click","at":{"x":100,"y":50}},"button":"left","count":1],"message":"","finished":false}"#;
+        let fixed = reopen_closed_step(bad);
+        assert_eq!(
+            fixed,
+            r#"{"steps":[{"type":"click","at":{"x":100,"y":50},"button":"left","count":1}],"message":"","finished":false}"#
+        );
+        assert!(lenient_reply(bad).is_ok());
+        // Good JSON is left alone, strings included.
+        let good = r#"{"steps":[{"type":"type","text":"a},\"b\":c"},{"type":"key","combo":"enter"}],"message":"x"}"#;
+        assert_eq!(reopen_closed_step(good), good);
     }
 
     #[test]

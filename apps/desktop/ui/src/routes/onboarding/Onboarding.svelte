@@ -604,7 +604,7 @@
           <div class="seg" role="radiogroup" aria-label="How you talk">
             <label class:on={settings.voice_mode === 'hold'}>
               <input type="radio" value="hold" bind:group={settings.voice_mode} />
-              <b>Hold to talk</b><small>Hold {settings.hotkey} while you speak. Recommended: only you are heard.</small>
+              <b>Hold to talk</b><small>Hold {settings.hotkey} while you speak: Kairo starts as soon as you pause. Recommended: only you are heard.</small>
             </label>
             <label class:on={settings.voice_mode === 'live'}>
               <input type="radio" value="live" bind:group={settings.voice_mode} />

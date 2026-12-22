@@ -45,7 +45,7 @@ flowchart TB
 | Provider choice and API key in Settings | `settings.json` (no keys) plus an entry in the OS keyring |
 | Hotkey **Alt+Space** (changeable in Settings) | The badge opens its panel: type and press Enter. Or just click the badge. Drag it to move it. |
 | Kill switch **Ctrl+Alt+Escape** | Everything stops |
-| *(Voice on, Hold to talk: the default)* Hold **Alt+Space** while talking | One sentence becomes a task when you let go. Only you are heard, so other people talking nearby never start a task. When Kairo asks "are you sure?", hold the shortcut and say "yes" or "no". |
+| *(Voice on, Hold to talk: the default)* Hold **Alt+Space** while talking | Each sentence becomes a task as soon as you pause, while you still hold it. Letting go sends what you were saying and turns the microphone off; Kairo keeps working. Only you are heard, so other people talking nearby never start a task. When Kairo asks "are you sure?", hold the shortcut and say "yes" or "no". |
 | *(Voice on, Live mode, opt-in)* Tap **Alt+Space** once, then talk | Each sentence becomes a task. Say more while it works: commands wait their turn (the blob shows how many). Say "stop" to stop it and drop the waiting ones. Tap again or say "stop listening" to end. When Kairo asks "are you sure?" (in the badge), say "yes" or "no". Best in a quiet room: it hears everyone nearby. |
 
 > **GNOME and Alt+Space:** GNOME uses Alt+Space for the window menu, so Kairo cannot get it. Free it with `gsettings set org.gnome.desktop.wm.keybindings activate-window-menu "[]"` (undo: `gsettings reset org.gnome.desktop.wm.keybindings activate-window-menu`), then restart Kairo.

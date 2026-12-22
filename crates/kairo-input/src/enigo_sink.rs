@@ -17,9 +17,14 @@ use tokio::sync::oneshot;
 use crate::keys::{enigo_key, enigo_modifier};
 use crate::{glide, InputOptions};
 
-/// An action, where to send the result, and a flag raised if Kairo stopped
-/// waiting (you took over): long actions check it and stop early.
-type Job = (Action, oneshot::Sender<Result<()>>, Arc<AtomicBool>);
+/// Work for the input thread.
+enum Job {
+    /// An action, where to send the result, and a flag raised if Kairo
+    /// stopped waiting (you took over): long actions check it and stop early.
+    Act(Action, oneshot::Sender<Result<()>>, Arc<AtomicBool>),
+    /// Where is the mouse pointer?
+    Where(oneshot::Sender<Option<(i32, i32)>>),
+}
 
 /// Mouse and keyboard through `enigo`.
 pub struct EnigoSink {
@@ -54,9 +59,16 @@ impl EnigoSink {
                         return;
                     }
                 };
-                while let Ok((action, reply, abort)) = rx.recv() {
-                    let r = perform(&mut enigo, &abort, &action, opts);
-                    let _ = reply.send(r);
+                while let Ok(job) = rx.recv() {
+                    match job {
+                        Job::Act(action, reply, abort) => {
+                            let r = perform(&mut enigo, &abort, &action, opts);
+                            let _ = reply.send(r);
+                        }
+                        Job::Where(reply) => {
+                            let _ = reply.send(enigo.location().ok());
+                        }
+                    }
                 }
             })
             .map_err(err)?;
@@ -81,7 +93,7 @@ impl InputSink for EnigoSink {
         let mut guard = AbortOnDrop(abort.clone(), false);
         let (tx, rx) = oneshot::channel();
         self.jobs
-            .send((action.clone(), tx, abort))
+            .send(Job::Act(action.clone(), tx, abort))
             .map_err(|_| Error::Platform("input thread stopped".into()))?;
         let r = rx
             .await
@@ -92,6 +104,13 @@ impl InputSink for EnigoSink {
 
     fn can_paste(&self) -> bool {
         with_clipboard(|_| ()).is_some()
+    }
+
+    async fn pointer(&self) -> Option<kairo_core::geometry::Point> {
+        let (tx, rx) = oneshot::channel();
+        self.jobs.send(Job::Where(tx)).ok()?;
+        let (x, y) = rx.await.ok()??;
+        Some(kairo_core::geometry::Point::new(x, y))
     }
 
     async fn paste(&self, text: &str) -> Result<bool> {

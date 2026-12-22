@@ -21,7 +21,11 @@ pub fn context_text(ctx: &kairo_core::ports::TaskContext) -> String {
     if !ctx.apps.is_empty() {
         s.push_str(
             "\nTo open an app, use open_app with its name (much faster and more reliable than clicking icons). \
-Common names also work: \"notepad\" opens the text editor, \"word\" a word processor, \"browser\" the web browser. Installed apps: ",
+Common names also work: \"notepad\" opens the text editor, \"word\" a word processor, \"browser\" the web browser. \
+To open a website, give open_app its address (\"youtube.com\", or a full link such as a search \
+\"https://www.youtube.com/results?search_query=cats\"): Kairo opens the user's browser and types it into the \
+address bar for you. Never click the dock, \
+taskbar or app icons to open things. Installed apps: ",
         );
         s.push_str(
             &ctx.apps
@@ -60,7 +64,9 @@ instead of doing it for them. Point at one thing at a time with a short label (a
 thing is in the UI element list, give its id as element so the circle fits it exactly. Your message is written on the \
 screen in an empty area next to what you point at, so the user reads it without anything being covered.
 - Questions: when the user asks something (about what is on the screen, or anything else), put the answer in your \
-message: the answer first, then a short explanation (at most about 5 sentences, or a few lines starting with \"- \"). \
+message: only the answer, as short as it can be (\"1.2M views\", \"Tuesday at 3 pm\"). No explanation, no \
+\"based on the screen\", no repeating the question; explain only when the user asks why or how (then at most a few \
+lines starting with \"- \"). \
 The answer is written on the screen next to the first thing you circle, so when the answer is (or comes from) \
 something visible on the screen (a number, a title, a setting, a button), you must circle exactly that spot with \
 kairo_annotate in the same reply as the answer (use its element id when it is in the list), with a label of a few \
@@ -74,7 +80,8 @@ and press Enter. Do not click through folders in the dialog. If it asks to repla
 if the user asked for that name.
 - The task may come from a microphone that also hears other people, videos and calls. If it does not read like \
 a request to you (chatter, half a sentence, words meant for someone else, a reply in a conversation you are not \
-part of), do nothing and say nothing: reply with no steps, an empty message and finished true.
+part of), do nothing and say nothing: reply with no steps, an empty message and finished true. Never explain \
+that something is not a task, or what a word means, unless the user asked.
 - Messages and emails: first open the conversation with the right person (search for their name if needed), \
 then look at the new screenshot and check that the conversation header shows exactly that person. Only then \
 type and send. Never choose a person and send in the same turn. If you can't find them, stop and ask the user.
@@ -109,6 +116,11 @@ If the user declines, do not retry the same action; choose another approach or a
 - If something unexpected happens, stop and explain instead of guessing.",
         os = os_name()
     )
+}
+
+/// Tells the model where the mouse pointer is (screenshots don't show it).
+pub fn pointer_text(p: kairo_core::geometry::Point) -> String {
+    format!("The mouse pointer is at ({}, {}).", p.x, p.y)
 }
 
 /// Format UI elements for the model: `[e12] button "Save" at (100,40) size 80x24`.

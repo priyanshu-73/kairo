@@ -74,7 +74,8 @@ window. Kairo stops the moment you touch the mouse.
 
 ## 5. Voice (optional)
 
-- **Hold to talk** (recommended): hold the shortcut while you speak.
+- **Hold to talk** (recommended): hold the shortcut while you speak. Kairo starts
+  as soon as you pause; you can let go and it keeps working.
 - **Speech to text on this PC** (recommended): press **Download Small** once.
   Your voice never leaves the computer.
 - Kairo listens for **English and Hindi** (`en, hi`). If you speak something

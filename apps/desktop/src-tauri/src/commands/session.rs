@@ -4,6 +4,7 @@
 //! settings, runs it on a background task, and forwards its events to every
 //! window. Eyes and hands come from `kairo-capture` / `kairo-input`.
 
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -87,6 +88,29 @@ pub struct StatePayload {
 async fn set_state(app: &AppHandle, s: SessionState, message: Option<String>) {
     *app.state::<AppState>().status.lock().await = s;
     let _ = app.emit(STATE_EVENT, StatePayload { state: s, message });
+}
+
+/// Does a final reply talk *about* the command (it wasn't a task, it was
+/// unclear) instead of answering it? Weaker models write these even when told
+/// to stay quiet; you only want answers to your questions.
+fn is_talk_about_the_task(reply: &str) -> bool {
+    const SIGNS: &[&str] = &[
+        "actionable",
+        "the task",
+        "the user",
+        "no further instruction",
+        "no specific task",
+        "no clear task",
+        "not a task",
+        "not a request",
+        "does not specify",
+        "doesn't specify",
+        "does not correspond",
+        "is incomplete",
+        "translates to",
+    ];
+    let r = reply.to_lowercase();
+    SIGNS.iter().any(|s| r.contains(s))
 }
 
 fn say(app: &AppHandle, text: impl Into<String>) {
@@ -307,8 +331,14 @@ pub async fn submit_command(
                 // The answer, when there is one (a question was asked, or why
                 // it couldn't be done). A plain task ends without words.
                 if let Some(m) = summary.filter(|m| !m.trim().is_empty()) {
-                    tracing::info!(chars = m.chars().count(), "answer shown");
-                    say(&app, m);
+                    if is_talk_about_the_task(&m) {
+                        // "The task is incomplete…", "The term X means…":
+                        // the model talking to itself, not an answer for you.
+                        tracing::info!(chars = m.chars().count(), "reply hidden: not an answer");
+                    } else {
+                        tracing::info!(chars = m.chars().count(), "answer shown");
+                        say(&app, m);
+                    }
                 }
                 true
             }
@@ -325,6 +355,12 @@ pub async fn submit_command(
                         ),
                     },
                 );
+                false
+            }
+            Ok(AgentOutcome::Stopped) if STEERING.swap(false, Ordering::SeqCst) => {
+                // You said more while it worked: `steer` starts it again
+                // with your new words. Nothing to announce.
+                tracing::info!("task stopped: changed by voice");
                 false
             }
             Ok(AgentOutcome::Stopped) => {
@@ -368,6 +404,30 @@ pub async fn voice_start(app: AppHandle) -> CmdResult<()> {
 /// Stop the running task (if any) without touching voice, wait until it
 /// has really stopped, and return what it was asked. Used when you talk
 /// while Kairo works.
+/// Set while [`steer`] stops a task to restart it with more words.
+static STEERING: AtomicBool = AtomicBool::new(false);
+
+/// A spoken command. When a task is running, it isn't put in line: it
+/// changes the running task ("open YouTube" … "search for Raj Shamani"),
+/// which starts again with both, from where the screen is now.
+pub async fn steer(app: &AppHandle, text: String) -> CmdResult<()> {
+    let busy = app.state::<AppState>().run.lock().await.is_some();
+    if !busy {
+        return submit_command(app.clone(), app.state::<AppState>(), text).await;
+    }
+    STEERING.store(true, Ordering::SeqCst);
+    let before = interrupt(app).await;
+    STEERING.store(false, Ordering::SeqCst);
+    let task = match before.filter(|b| !b.trim().is_empty()) {
+        Some(b) => {
+            tracing::info!("task changed by voice");
+            format!("{b}\nThen the user added: {text}")
+        }
+        None => text,
+    };
+    submit_command(app.clone(), app.state::<AppState>(), task).await
+}
+
 pub async fn interrupt(app: &AppHandle) -> Option<String> {
     let state = app.state::<AppState>();
     let running = state
@@ -445,4 +505,25 @@ pub fn stop_now(app: &AppHandle) {
         }
         tracing::info!(running, "kill switch");
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_talk_about_the_task;
+
+    #[test]
+    fn only_real_answers_are_shown() {
+        assert!(is_talk_about_the_task(
+            "The task \"It was a\" is incomplete and does not specify an actionable request."
+        ));
+        assert!(is_talk_about_the_task(
+            "The term \"aji\" is Hindi and translates to \"Hey\" in English."
+        ));
+        assert!(!is_talk_about_the_task(
+            "The video has 1M+ views, as shown in the thumbnail."
+        ));
+        assert!(!is_talk_about_the_task("1M+ views"));
+        assert!(!is_talk_about_the_task("Tuesday at 3 pm"));
+        assert!(!is_talk_about_the_task("I couldn't find a Save button."));
+    }
 }

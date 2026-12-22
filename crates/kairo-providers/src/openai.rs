@@ -133,6 +133,7 @@ impl OpenAiSession {
     fn request(&self, obs: &Observation) -> Value {
         let mut input = Vec::new();
         let mut notes: Vec<String> = obs.notes.clone();
+        notes.extend(obs.pointer.map(prompt::pointer_text));
         let shot = obs.screenshot.as_ref().map(|img| {
             json!({ "type": "computer_screenshot", "image_url": image::data_uri(img), "detail": "original" })
         });

@@ -370,9 +370,6 @@
     >
       <span class="halo" aria-hidden="true"></span>
       <span class="body" aria-hidden="true"><span class="k">K</span></span>
-      {#if session.queued > 0}
-        <span class="queued" aria-label="{session.queued} waiting">{session.queued}</span>
-      {/if}
     </div>
   </div>
 
@@ -572,23 +569,6 @@
     mask: radial-gradient(circle, transparent 60%, #000 62%);
     animation: spin 0.9s linear infinite;
   }
-  /* Commands waiting their turn. */
-  .queued {
-    position: absolute;
-    top: -4px;
-    right: -4px;
-    min-width: 18px;
-    height: 18px;
-    padding: 0 5px;
-    border-radius: 9px;
-    background: var(--accent);
-    color: #fff;
-    font: 600 11px/18px var(--font-sans, sans-serif);
-    text-align: center;
-    pointer-events: none;
-    box-shadow: 0 1px 4px rgb(0 0 0 / 0.35);
-  }
-
   /* Listening: the blob swells and glows with your voice. */
   .listen .body {
     scale: calc(1 + var(--level, 0) * 0.22);

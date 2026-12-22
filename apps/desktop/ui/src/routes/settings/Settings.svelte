@@ -330,7 +330,7 @@
         <div class="choices">
           <label class="check">
             <input type="radio" value="hold" bind:group={settings.voice_mode} />
-            <span><b>Hold to talk</b>: hold <b>{settings.hotkey}</b> while you speak. A quick tap opens the panel for typing. Recommended: only you are heard.</span>
+            <span><b>Hold to talk</b>: hold <b>{settings.hotkey}</b> while you speak: Kairo starts as soon as you pause, and keeps working after you let go. A quick tap opens the panel for typing. Recommended: only you are heard.</span>
           </label>
           <label class="check">
             <input type="radio" value="live" bind:group={settings.voice_mode} />

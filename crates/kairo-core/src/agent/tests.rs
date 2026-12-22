@@ -116,6 +116,9 @@ impl AppLauncher for FakeLauncher {
         if name.eq_ignore_ascii_case("notepad") || name == "Text Editor" {
             self.0.lock().unwrap().push("Text Editor".into());
             Ok("Text Editor".into())
+        } else if name == "browser" {
+            self.0.lock().unwrap().push("Chrome".into());
+            Ok("Chrome".into())
         } else {
             Err(Error::Platform(format!("no app called {name}")))
         }
@@ -677,6 +680,38 @@ async fn open_app_uses_the_launcher_on_the_working_display() {
     let ctx = r.provider.ctx.lock().unwrap().clone().unwrap();
     assert!(ctx.apps.contains(&"Text Editor".to_string()));
     assert!(r.seen.lock().unwrap()[1].notes[0].contains("Text Editor"));
+}
+
+#[tokio::test]
+async fn a_website_is_typed_into_the_browsers_address_bar() {
+    let open = Step::Action(Action::OpenApp {
+        name: "youtube.com".into(),
+    });
+    let r = rig(
+        vec![turn(vec![open], false), turn(vec![], true)],
+        allow,
+        true,
+        vec![],
+    );
+    let (out, _) = go(&r, None, no_cancel()).await;
+    assert!(out.is_ok());
+    assert_eq!(*r.launcher.0.lock().unwrap(), vec!["Chrome".to_string()]);
+    let done: Vec<Action> = r.input.0.lock().unwrap()[1..].to_vec();
+    assert_eq!(
+        done,
+        vec![
+            Action::Key {
+                combo: crate::action::KeyCombo::parse("ctrl+l").unwrap()
+            },
+            Action::Type {
+                text: "https://youtube.com".into()
+            },
+            Action::Key {
+                combo: crate::action::KeyCombo::parse("enter").unwrap()
+            },
+        ]
+    );
+    assert!(r.seen.lock().unwrap()[1].notes[0].contains("https://youtube.com"));
 }
 
 #[tokio::test]

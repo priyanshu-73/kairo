@@ -355,10 +355,47 @@ pub struct ModelTurn {
     pub warning: Option<String>,
 }
 
+/// A web address, if `name` is one ("youtube.com", "https://x.org/a"),
+/// with `https://` added when it has no scheme. App names ("Text Editor",
+/// "org.gnome.Nautilus", "YouTube") are not.
+pub fn web_address(name: &str) -> Option<String> {
+    let n = name.trim();
+    if n.is_empty() || n.contains(char::is_whitespace) {
+        return None;
+    }
+    let lower = n.to_ascii_lowercase();
+    if lower.starts_with("https://") || lower.starts_with("http://") {
+        return Some(n.to_string());
+    }
+    let host = n.split('/').next().unwrap_or(n);
+    let tld = host.rsplit_once('.')?.1;
+    let looks_like_a_site = (2..=6).contains(&tld.len())
+        && tld.chars().all(|c| c.is_ascii_alphabetic())
+        && host.split('.').all(|p| !p.is_empty());
+    looks_like_a_site.then(|| format!("https://{n}"))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn web_addresses_are_told_from_app_names() {
+        assert_eq!(
+            web_address("youtube.com").as_deref(),
+            Some("https://youtube.com")
+        );
+        assert_eq!(
+            web_address("www.youtube.com/results?search_query=x").as_deref(),
+            Some("https://www.youtube.com/results?search_query=x")
+        );
+        assert_eq!(web_address("http://a.org").as_deref(), Some("http://a.org"));
+        assert_eq!(web_address("Text Editor"), None);
+        assert_eq!(web_address("Google Chrome"), None);
+        assert_eq!(web_address("org.gnome.Nautilus"), None);
+        assert_eq!(web_address("YouTube"), None);
+    }
 
     #[test]
     fn click_defaults() {
